@@ -1,0 +1,47 @@
+name: Activate production configuration
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-cutover
+  cancel-in-progress: false
+
+jobs:
+  activate:
+    runs-on: [self-hosted, Linux, X64, molitva-production]
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 22.14.0
+          package-manager-cache: false
+      - name: Validate and activate server-only environment
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          deploy_root=/opt/molitva
+          pending="$deploy_root/config/.env.prod.pending"
+          active="$deploy_root/config/.env.prod"
+          state_dir="$deploy_root/state"
+
+          [[ -f "$pending" ]] || { echo "Missing $pending" >&2; exit 1; }
+          [[ "$(stat -c '%a' "$pending")" == 600 ]] || {
+            echo "$pending must have mode 600" >&2
+            exit 1
+          }
+          node deploy/preflight.mjs "$pending"
+
+          install -d -o "$(id -u)" -g "$(id -g)" -m 750 "$state_dir"
+          exec 9>"$state_dir/deploy.lock"
+          flock -w 900 9
+          install -m 600 "$pending" "$active.next"
+          mv -f "$active.next" "$active"
+          stat -c '%n mode=%a owner=%U:%G size=%s' "$active"
+          echo 'Production configuration activated.'

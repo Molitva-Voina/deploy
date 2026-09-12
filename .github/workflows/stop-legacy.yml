@@ -1,0 +1,34 @@
+name: Stop legacy production containers
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-cutover
+  cancel-in-progress: false
+
+jobs:
+  stop:
+    runs-on: [self-hosted, Linux, X64, molitva-production]
+    timeout-minutes: 10
+    steps:
+      - name: Stop only the known legacy containers
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          legacy=(worker-container api-microservice redis-container)
+          for container in "${legacy[@]}"; do
+            if docker container inspect "$container" >/dev/null 2>&1; then
+              docker stop --time 30 "$container"
+            else
+              echo "$container is already absent"
+            fi
+          done
+          echo '=== Legacy containers ==='
+          for container in "${legacy[@]}"; do
+            docker ps --all --filter "name=^/${container}$" \
+              --format '{{.Names}} {{.Status}}'
+          done
