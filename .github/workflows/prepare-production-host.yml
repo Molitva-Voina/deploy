@@ -1,0 +1,27 @@
+name: Prepare production host directories
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    runs-on: [self-hosted, Linux, X64, molitva-production]
+    timeout-minutes: 5
+    steps:
+      - name: Create deployment-owned directories
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          sudo -n install -d -o oleg -g oleg -m 750 \
+            /opt/molitva/releases \
+            /opt/molitva/releases/services \
+            /opt/molitva/repositories \
+            /opt/molitva/state
+          stat -c '%n mode=%a owner=%U:%G' \
+            /opt/molitva/releases \
+            /opt/molitva/releases/services \
+            /opt/molitva/repositories \
+            /opt/molitva/state
