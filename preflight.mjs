@@ -1,0 +1,215 @@
+import fs from "node:fs";
+import path from "node:path";
+
+const args = process.argv.slice(2);
+const skipMonitoring = args.includes("--skip-monitoring");
+const envFile = path.resolve(
+  args.find((value) => !value.startsWith("--")) ??
+    path.join(import.meta.dirname, ".env.prod"),
+);
+
+function parseEnv(source) {
+  const result = {};
+  for (const raw of source.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || line.startsWith("#")) continue;
+    const separator = line.indexOf("=");
+    if (separator < 1) continue;
+    const name = line.slice(0, separator).trim();
+    let value = line.slice(separator + 1).trim();
+    if (
+      (value.startsWith('"') && value.endsWith('"')) ||
+      (value.startsWith("'") && value.endsWith("'"))
+    ) {
+      value = value.slice(1, -1);
+    }
+    result[name] = value;
+  }
+  return result;
+}
+
+if (!fs.existsSync(envFile))
+  throw new Error(`Production environment file not found: ${envFile}`);
+const env = parseEnv(fs.readFileSync(envFile, "utf8"));
+const errors = [];
+const required = [
+  "DOCKER",
+  "API_DOMAIN",
+  "MONITORING_DOMAIN",
+  "CERTBOT_EMAIL",
+  "STORAGE_CORS_ORIGINS",
+  "PUBLIC_WEB_BASE_URL",
+  "MEDIA_PUBLIC_BASE_URL",
+  "IDENTITY_BASE_URL",
+  "CONTENT_BASE_URL",
+  "COMMUNITY_BASE_URL",
+  "PRAYER_BASE_URL",
+  "NOTIFICATIONS_BASE_URL",
+  "MEDIA_BASE_URL",
+  "IDENTITY_S3_INTERNAL_ENDPOINT",
+  "CONTENT_S3_INTERNAL_ENDPOINT",
+  "COMMUNITY_S3_INTERNAL_ENDPOINT",
+  "PRAYER_S3_INTERNAL_ENDPOINT",
+  "IDENTITY_S3_PUBLIC_ENDPOINT",
+  "CONTENT_S3_PUBLIC_ENDPOINT",
+  "COMMUNITY_S3_PUBLIC_ENDPOINT",
+  "PRAYER_S3_PUBLIC_ENDPOINT",
+  "IDENTITY_RABBITMQ_URL",
+  "CONTENT_RABBITMQ_URL",
+  "COMMUNITY_RABBITMQ_URL",
+  "PRAYER_RABBITMQ_URL",
+  "TRANSCRIBER_RABBITMQ_URL",
+  "MODEL_PATH_HOST",
+  "FRONTEND_OAUTH_CALLBACK_URL",
+  "VK_CLIENT_ID",
+  "VK_CLIENT_SECRET",
+  "VK_REDIRECT_URI",
+  "YANDEX_CLIENT_ID",
+  "YANDEX_CLIENT_SECRET",
+  "YANDEX_REDIRECT_URI",
+];
+
+for (const name of required) {
+  if (!env[name]) errors.push(`${name} is required`);
+}
+for (const [name, value] of Object.entries(env)) {
+  if (/CHANGE_ME/i.test(value)) errors.push(`${name} still contains CHANGE_ME`);
+}
+
+const docker = env.DOCKER?.toLowerCase();
+if (!["true", "false"].includes(docker))
+  errors.push("DOCKER must be exactly true or false");
+if (env.MOLITVA_NETWORK_NAME !== "molitva-backend")
+  errors.push("MOLITVA_NETWORK_NAME must be molitva-backend");
+if (env.RABBITMQ_ADMIN_NETWORK_NAME !== "molitva-admin") {
+  errors.push("RABBITMQ_ADMIN_NETWORK_NAME must be molitva-admin");
+}
+const internalUrls = [
+  "IDENTITY_BASE_URL",
+  "IDENTITY_ACCESS_JWKS_URL",
+  "IDENTITY_SERVICE_JWKS_URL",
+  "CONTENT_BASE_URL",
+  "CONTENT_SERVICE_JWKS_URL",
+  "COMMUNITY_BASE_URL",
+  "COMMUNITY_SERVICE_JWKS_URL",
+  "PRAYER_BASE_URL",
+  "PRAYER_SERVICE_JWKS_URL",
+  "NOTIFICATIONS_BASE_URL",
+  "NOTIFICATIONS_SERVICE_JWKS_URL",
+  "IDENTITY_S3_INTERNAL_ENDPOINT",
+  "CONTENT_S3_INTERNAL_ENDPOINT",
+  "COMMUNITY_S3_INTERNAL_ENDPOINT",
+  "PRAYER_S3_INTERNAL_ENDPOINT",
+];
+const publicUrls = [
+  "PUBLIC_WEB_BASE_URL",
+  "PRAYER_PUBLIC_BASE_URL",
+  "MEDIA_PUBLIC_BASE_URL",
+  "IDENTITY_S3_PUBLIC_ENDPOINT",
+  "CONTENT_S3_PUBLIC_ENDPOINT",
+  "COMMUNITY_S3_PUBLIC_ENDPOINT",
+  "PRAYER_S3_PUBLIC_ENDPOINT",
+  "MEDIA_BASE_URL",
+  "FRONTEND_OAUTH_CALLBACK_URL",
+];
+
+function checkedUrl(name) {
+  if (!env[name]) return null;
+  try {
+    return new URL(env[name]);
+  } catch {
+    errors.push(`${name} must be an absolute URL`);
+    return null;
+  }
+}
+
+for (const name of internalUrls) {
+  const url = checkedUrl(name);
+  if (!url) continue;
+  if (docker === "true") {
+    if (url.protocol !== "http:")
+      errors.push(`${name} must use http when DOCKER=true`);
+    if (!/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/i.test(url.hostname)) {
+      errors.push(
+        `${name} must use a Docker DNS service name when DOCKER=true`,
+      );
+    }
+  } else if (docker === "false" && url.protocol !== "https:") {
+    errors.push(`${name} must use https when DOCKER=false`);
+  }
+}
+for (const name of publicUrls) {
+  const url = checkedUrl(name);
+  if (url && url.protocol !== "https:")
+    errors.push(`${name} must always use https`);
+}
+for (const name of [
+  "IDENTITY_RABBITMQ_URL",
+  "CONTENT_RABBITMQ_URL",
+  "COMMUNITY_RABBITMQ_URL",
+  "PRAYER_RABBITMQ_URL",
+  "TRANSCRIBER_RABBITMQ_URL",
+]) {
+  const url = checkedUrl(name);
+  if (!url) continue;
+  if (url.protocol !== "amqps:") errors.push(`${name} must use amqps`);
+  if (!url.username || url.password)
+    errors.push(`${name} needs a username and must not embed a password`);
+}
+if (env.MODEL_PATH_HOST) {
+  if (!path.isAbsolute(env.MODEL_PATH_HOST)) {
+    errors.push("MODEL_PATH_HOST must be an absolute path");
+  } else if (!fs.existsSync(env.MODEL_PATH_HOST)) {
+    errors.push(`MODEL_PATH_HOST does not exist: ${env.MODEL_PATH_HOST}`);
+  } else if (!fs.statSync(env.MODEL_PATH_HOST).isDirectory()) {
+    errors.push("MODEL_PATH_HOST must be an unpacked model directory");
+  }
+}
+
+const monitoringFiles = new Set([
+  "MOLITVA_METRICS_TOKEN_FILE",
+  "RABBITMQ_METRICS_PASSWORD_FILE",
+  "IDENTITY_MINIO_METRICS_TOKEN_FILE",
+  "CONTENT_MINIO_METRICS_TOKEN_FILE",
+  "COMMUNITY_MINIO_METRICS_TOKEN_FILE",
+  "PRAYER_MINIO_METRICS_TOKEN_FILE",
+]);
+const secretFiles = Object.entries(env).filter(
+  ([name]) =>
+    /_FILE$/.test(name) &&
+    name !== "SERVICE_ENV_FILE" &&
+    !(skipMonitoring && monitoringFiles.has(name)),
+);
+for (const [name, value] of secretFiles) {
+  if (!value) errors.push(`${name} is required`);
+  else {
+    const file = path.isAbsolute(value)
+      ? value
+      : path.resolve(path.dirname(envFile), value);
+    if (!fs.existsSync(file)) errors.push(`${name} does not exist: ${value}`);
+  }
+}
+const metricsTokenFile = path.isAbsolute(env.MOLITVA_METRICS_TOKEN_FILE ?? "")
+  ? env.MOLITVA_METRICS_TOKEN_FILE
+  : path.resolve(path.dirname(envFile), env.MOLITVA_METRICS_TOKEN_FILE ?? "");
+if (
+  !skipMonitoring &&
+  env.MOLITVA_METRICS_TOKEN_FILE &&
+  fs.existsSync(metricsTokenFile)
+) {
+  const monitoringToken = fs.readFileSync(metricsTokenFile, "utf8").trim();
+  if (monitoringToken !== env.METRICS_BEARER_TOKEN) {
+    errors.push(
+      "MOLITVA_METRICS_TOKEN_FILE must contain the same value as METRICS_BEARER_TOKEN",
+    );
+  }
+}
+
+if (errors.length) {
+  console.error("Production preflight failed:");
+  for (const error of [...new Set(errors)]) console.error(`- ${error}`);
+  process.exit(1);
+}
+console.log(
+  `Production preflight passed (${docker === "true" ? "Docker DNS/HTTP" : "external HTTPS"} mode${skipMonitoring ? ", core bootstrap" : ""}).`,
+);
