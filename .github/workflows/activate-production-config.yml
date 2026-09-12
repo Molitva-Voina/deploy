@@ -57,11 +57,7 @@ jobs:
           candidate="$(mktemp "$deploy_root/config/.env.prod.candidate.XXXXXX")"
           trap 'rm -f "$candidate"' EXIT
           chmod 600 "$candidate"
-          {
-            cat "$pending"
-            printf '\n# Signing keys (managed separately)\n'
-            cat "$signing_keys"
-          } > "$candidate"
+          node merge-production-env.mjs "$pending" "$signing_keys" "$candidate"
           if [[ "${{ inputs.bootstrap_core }}" == "true" ]]; then
             node preflight.mjs "$candidate" --skip-monitoring
           else
