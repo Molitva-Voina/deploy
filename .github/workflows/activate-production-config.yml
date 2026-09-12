@@ -2,6 +2,12 @@ name: Activate production configuration
 
 on:
   workflow_dispatch:
+    inputs:
+      bootstrap_core:
+        description: Allow first startup before MinIO monitoring tokens exist
+        required: true
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -36,7 +42,11 @@ jobs:
             echo "$pending must have mode 600" >&2
             exit 1
           }
-          node preflight.mjs "$pending"
+          if [[ "${{ inputs.bootstrap_core }}" == "true" ]]; then
+            node preflight.mjs "$pending" --skip-monitoring
+          else
+            node preflight.mjs "$pending"
+          fi
 
           install -d -o "$(id -u)" -g "$(id -g)" -m 750 "$state_dir"
           exec 9>"$state_dir/deploy.lock"

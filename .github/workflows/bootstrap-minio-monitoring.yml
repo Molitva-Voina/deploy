@@ -1,0 +1,75 @@
+name: Bootstrap MinIO monitoring tokens
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-cutover
+  cancel-in-progress: false
+
+jobs:
+  bootstrap:
+    runs-on: [self-hosted, Linux, X64, molitva-production]
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 22.14.0
+          package-manager-cache: false
+      - name: Generate MinIO metrics bearer tokens
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          env_file=/opt/molitva/config/.env.prod
+          [[ -f "$env_file" ]] || { echo "Missing $env_file" >&2; exit 1; }
+
+          env_value() {
+            local key="$1"
+            awk -F= -v key="$key" '$1 == key { sub(/\r$/, "", $0); sub(/^[^=]*=/, "", $0); print; exit }' "$env_file"
+          }
+
+          generate_token() {
+            local owner="$1" host="$2" user_key="$3" password_key="$4" path_key="$5"
+            local user password target output token container_id
+            user="$(env_value "$user_key")"
+            password="$(env_value "$password_key")"
+            target="$(env_value "$path_key")"
+            [[ -n "$user" && -n "$password" && "$target" == /opt/molitva/secrets/monitoring/* && "$target" != *..* ]] || {
+              echo "Invalid monitoring bootstrap configuration for $owner" >&2
+              exit 1
+            }
+            container_id="$(docker ps -q \
+              --filter "label=com.docker.compose.project=molitva-$owner" \
+              --filter "label=com.docker.compose.service=$host" | head -n 1)"
+            [[ -n "$container_id" ]] || { echo "$host is not running" >&2; exit 1; }
+            docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$container_id" | grep -Eq '^(healthy|running)$'
+            export MC_USER="$user" MC_PASSWORD="$password" MC_HOST="$host"
+            output="$(docker run --rm --network molitva-backend \
+              -e MC_USER -e MC_PASSWORD -e MC_HOST \
+              --entrypoint /bin/sh minio/mc:RELEASE.2024-08-26T10-49-58Z \
+              -ec 'mc alias set local "http://$MC_HOST:9000" "$MC_USER" "$MC_PASSWORD" >/dev/null; mc admin prometheus generate local')"
+            token="$(printf '%s\n' "$output" | awk '$1 == "bearer_token:" { print $2; exit }')"
+            [[ "$token" =~ ^[A-Za-z0-9._-]{32,}$ ]] || {
+              echo "MinIO did not return a valid bearer token for $owner" >&2
+              exit 1
+            }
+            install -d -m 700 "$(dirname "$target")"
+            printf '%s\n' "$token" > "$target.next"
+            chmod 600 "$target.next"
+            mv -f "$target.next" "$target"
+            echo "$owner monitoring token installed"
+          }
+
+          generate_token identity identity-minio IDENTITY_MINIO_ROOT_USER IDENTITY_MINIO_ROOT_PASSWORD IDENTITY_MINIO_METRICS_TOKEN_FILE
+          generate_token content content-minio CONTENT_MINIO_ROOT_USER CONTENT_MINIO_ROOT_PASSWORD CONTENT_MINIO_METRICS_TOKEN_FILE
+          generate_token community community-minio COMMUNITY_MINIO_ROOT_USER COMMUNITY_MINIO_ROOT_PASSWORD COMMUNITY_MINIO_METRICS_TOKEN_FILE
+          generate_token prayer prayer-minio PRAYER_MINIO_ROOT_USER PRAYER_MINIO_ROOT_PASSWORD PRAYER_MINIO_METRICS_TOKEN_FILE
+
+          node preflight.mjs "$env_file"
+          echo 'Full production preflight passed.'
