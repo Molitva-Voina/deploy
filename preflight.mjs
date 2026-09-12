@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { createPrivateKey, createPublicKey } from "node:crypto";
 
 const args = process.argv.slice(2);
 const skipMonitoring = args.includes("--skip-monitoring");
@@ -81,6 +82,62 @@ const required = [
 
 for (const name of required) {
   if (!env[name]) errors.push(`${name} is required`);
+}
+
+function normalizedPem(value) {
+  return value?.replace(/\\n/g, "\n");
+}
+
+function describePemShape(value) {
+  if (!value) return "empty";
+  if (value.startsWith("-----BEGIN ")) return "PEM marker present";
+  try {
+    const decoded = Buffer.from(value, "base64").toString("utf8");
+    if (decoded.startsWith("-----BEGIN ")) return "base64-encoded PEM";
+  } catch {
+    // Buffer decoding is deliberately best-effort for a non-secret shape hint.
+  }
+  return "PEM marker missing";
+}
+
+for (const name of [
+  "JWT_PRIVATE_KEY",
+  "IDENTITY_SERVICE_PRIVATE_KEY",
+  "CONTENT_SERVICE_PRIVATE_KEY",
+  "COMMUNITY_SERVICE_PRIVATE_KEY",
+  "PRAYER_SERVICE_PRIVATE_KEY",
+  "NOTIFICATIONS_SERVICE_PRIVATE_KEY",
+]) {
+  if (!env[name]) continue;
+  try {
+    createPrivateKey(normalizedPem(env[name]));
+  } catch {
+    errors.push(`${name} must be a valid private PEM (${describePemShape(env[name])})`);
+  }
+}
+for (const name of [
+  "JWT_PUBLIC_KEY",
+  "IDENTITY_SERVICE_PUBLIC_KEY",
+  "NOTIFICATIONS_SERVICE_PUBLIC_KEY",
+]) {
+  if (!env[name]) continue;
+  try {
+    createPublicKey(normalizedPem(env[name]));
+  } catch {
+    errors.push(`${name} must be a valid public PEM (${describePemShape(env[name])})`);
+  }
+}
+
+if (env.SERVICE_JWT_PUBLIC_KEYS_JSON) {
+  try {
+    const keyring = JSON.parse(env.SERVICE_JWT_PUBLIC_KEYS_JSON);
+    if (!keyring || Array.isArray(keyring) || typeof keyring !== "object") {
+      throw new Error("keyring must be an object");
+    }
+    for (const value of Object.values(keyring)) createPublicKey(normalizedPem(value));
+  } catch {
+    errors.push("SERVICE_JWT_PUBLIC_KEYS_JSON must be a JSON object of valid public PEM keys");
+  }
 }
 for (const [name, value] of Object.entries(env)) {
   if (/CHANGE_ME/i.test(value)) errors.push(`${name} still contains CHANGE_ME`);
