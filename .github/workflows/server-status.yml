@@ -1,0 +1,48 @@
+name: Production server status
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  status:
+    runs-on: [self-hosted, Linux, X64, molitva-production]
+    timeout-minutes: 5
+    steps:
+      - name: Inspect production host
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          echo '=== host ==='
+          hostname
+          id
+          echo '=== Docker Compose projects ==='
+          docker compose ls --all || true
+          echo '=== containers ==='
+          docker ps --all --format 'table {{.Names}}\t{{.Status}}\t{{.Image}}'
+          echo '=== networks ==='
+          docker network ls --format 'table {{.Name}}\t{{.Driver}}'
+          echo '=== production config ==='
+          for file in /opt/molitva/config/.env.prod /opt/molitva/config/.env.prod.pending; do
+            if [[ -f "$file" ]]; then
+              stat -c '%n mode=%a owner=%U:%G size=%s' "$file"
+            else
+              echo "$file missing"
+            fi
+          done
+          echo '=== Vosk model ==='
+          if [[ -d /opt/molitva/models/vosk-model-ru ]]; then
+            du -sh /opt/molitva/models/vosk-model-ru
+            test -s /opt/molitva/models/vosk-model-ru/am/final.mdl
+            echo 'model layout: ready'
+          else
+            echo 'model: missing'
+          fi
+          echo '=== host resources ==='
+          nproc
+          free -h
+          df -h /opt
+          echo '=== host nginx service ==='
+          systemctl is-active nginx 2>/dev/null || true

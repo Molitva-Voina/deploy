@@ -1,0 +1,11 @@
+{
+    "schema_version": 2,
+    "commit": "",
+    "indexed_at": "2026-09-09T10:30:31Z",
+    "project": "molitva-deploy",
+    "nodes": 87,
+    "edges": 172,
+    "original_size": 1703936,
+    "compressed_size": 66358,
+    "compression_level": 9
+}
