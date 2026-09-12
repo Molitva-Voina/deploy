@@ -52,7 +52,7 @@ jobs:
             export MC_USER="$user" MC_PASSWORD="$password" MC_HOST="$host"
             output="$(docker run --rm --network molitva-backend \
               -e MC_USER -e MC_PASSWORD -e MC_HOST \
-              --entrypoint /bin/sh minio/mc:RELEASE.2024-08-26T10-49-58Z \
+              --entrypoint /bin/sh minio/mc:RELEASE.2025-08-13T08-35-41Z \
               -ec 'mc alias set local "http://$MC_HOST:9000" "$MC_USER" "$MC_PASSWORD" >/dev/null; mc admin prometheus generate local')"
             token="$(printf '%s\n' "$output" | awk '$1 == "bearer_token:" { print $2; exit }')"
             [[ "$token" =~ ^[A-Za-z0-9._-]{32,}$ ]] || {
