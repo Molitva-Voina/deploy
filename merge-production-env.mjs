@@ -12,7 +12,18 @@ export function normalizeSigningEnv(source) {
     );
 
     if (!match) {
-      output.push(line);
+      const inline = line.match(
+        /^([A-Za-z_][A-Za-z0-9_]*)=(["']?)(-----BEGIN [A-Z0-9 ]+-----.*)\2$/,
+      );
+      if (inline) {
+        const [, name, , value] = inline;
+        const canonical = value
+          .replace(/\\+(?:r\\+)?n/g, "\n")
+          .replace(/\r?\n/g, "\\n");
+        output.push(`${name}=${canonical}`);
+      } else {
+        output.push(line);
+      }
       continue;
     }
 

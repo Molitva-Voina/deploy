@@ -85,12 +85,17 @@ for (const name of required) {
 }
 
 function normalizedPem(value) {
-  return value?.replace(/\\n/g, "\n");
+  return value?.replace(/\\+(?:r\\+)?n/g, "\n").replace(/\r\n/g, "\n");
 }
 
 function describePemShape(value) {
   if (!value) return "empty";
-  if (value.startsWith("-----BEGIN ")) return "PEM marker present";
+  if (value.startsWith("-----BEGIN ")) {
+    const decoded = normalizedPem(value);
+    const lines = decoded.split("\n").length;
+    const hasEnd = /-----END [A-Z0-9 ]+-----\s*$/.test(decoded);
+    return `PEM marker present, lines=${lines}, end marker=${hasEnd ? "present" : "missing"}`;
+  }
   try {
     const decoded = Buffer.from(value, "base64").toString("utf8");
     if (decoded.startsWith("-----BEGIN ")) return "base64-encoded PEM";

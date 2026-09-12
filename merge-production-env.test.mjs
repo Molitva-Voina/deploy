@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { generateKeyPairSync } from "node:crypto";
+import { createPrivateKey, generateKeyPairSync } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -34,6 +34,16 @@ test("normalizes quoted and unquoted multiline PEM assignments", () => {
 test("preserves already single-line PEM assignments", () => {
   const singleLine = `PRIVATE_KEY=${privateKey.trim().replace(/\n/g, "\\n")}`;
   assert.equal(normalizeSigningEnv(singleLine), singleLine);
+});
+
+test("canonicalizes quoted and multiply escaped inline PEM assignments", () => {
+  const doublyEscaped = privateKey.trim().replace(/\n/g, "\\\\n");
+  const normalized = normalizeSigningEnv(`PRIVATE_KEY="${doublyEscaped}"`);
+  assert.doesNotMatch(normalized, /^PRIVATE_KEY="/);
+  assert.doesNotMatch(normalized, /\\\\n/);
+  assert.doesNotThrow(() =>
+    createPrivateKey(normalized.slice("PRIVATE_KEY=".length).replace(/\\n/g, "\n")),
+  );
 });
 
 test("rejects an incomplete multiline PEM block", () => {
