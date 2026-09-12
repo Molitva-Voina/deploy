@@ -42,6 +42,11 @@ jobs:
             echo "$pending must have mode 600" >&2
             exit 1
           }
+          sed -i \
+            -e 's|^MEDIA_BASE_URL=.*$|MEDIA_BASE_URL=https://media.molitvavoina.ru|' \
+            -e 's|^MEDIA_PUBLIC_BASE_URL=.*$|MEDIA_PUBLIC_BASE_URL=https://media.molitvavoina.ru|' \
+            "$pending"
+          chmod 600 "$pending"
           if [[ "${{ inputs.bootstrap_core }}" == "true" ]]; then
             node preflight.mjs "$pending" --skip-monitoring
           else
