@@ -34,6 +34,7 @@ jobs:
           set -Eeuo pipefail
           deploy_root=/opt/molitva
           pending="$deploy_root/config/.env.prod.pending"
+          signing_keys="$deploy_root/config/signing-keys.env"
           active="$deploy_root/config/.env.prod"
           state_dir="$deploy_root/state"
 
@@ -42,21 +43,37 @@ jobs:
             echo "$pending must have mode 600" >&2
             exit 1
           }
+          [[ -f "$signing_keys" ]] || { echo "Missing $signing_keys" >&2; exit 1; }
+          [[ "$(stat -c '%a' "$signing_keys")" == 600 ]] || {
+            echo "$signing_keys must have mode 600" >&2
+            exit 1
+          }
           sed -i \
             -e 's|^MEDIA_BASE_URL=.*$|MEDIA_BASE_URL=https://media.molitvavoina.ru|' \
             -e 's|^MEDIA_PUBLIC_BASE_URL=.*$|MEDIA_PUBLIC_BASE_URL=https://media.molitvavoina.ru|' \
             "$pending"
           chmod 600 "$pending"
+
+          candidate="$(mktemp "$deploy_root/config/.env.prod.candidate.XXXXXX")"
+          trap 'rm -f "$candidate"' EXIT
+          chmod 600 "$candidate"
+          {
+            cat "$pending"
+            printf '\n# Signing keys (managed separately)\n'
+            cat "$signing_keys"
+          } > "$candidate"
           if [[ "${{ inputs.bootstrap_core }}" == "true" ]]; then
-            node preflight.mjs "$pending" --skip-monitoring
+            node preflight.mjs "$candidate" --skip-monitoring
           else
-            node preflight.mjs "$pending"
+            node preflight.mjs "$candidate"
           fi
 
           install -d -o "$(id -u)" -g "$(id -g)" -m 750 "$state_dir"
           exec 9>"$state_dir/deploy.lock"
           flock -w 900 9
-          install -m 600 "$pending" "$active.next"
+          install -m 600 "$candidate" "$active.next"
           mv -f "$active.next" "$active"
+          rm -f "$candidate"
+          trap - EXIT
           stat -c '%n mode=%a owner=%U:%G size=%s' "$active"
           echo 'Production configuration activated.'
