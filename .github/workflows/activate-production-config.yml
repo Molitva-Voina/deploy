@@ -36,7 +36,7 @@ jobs:
             echo "$pending must have mode 600" >&2
             exit 1
           }
-          node deploy/preflight.mjs "$pending"
+          node preflight.mjs "$pending"
 
           install -d -o "$(id -u)" -g "$(id -g)" -m 750 "$state_dir"
           exec 9>"$state_dir/deploy.lock"
