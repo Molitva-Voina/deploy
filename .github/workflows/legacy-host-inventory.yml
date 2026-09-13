@@ -35,6 +35,8 @@ jobs:
           echo '=== nginx configuration files ==='
           sudo -n find /etc/nginx -maxdepth 4 -type f \
             -printf '%p mode=%m owner=%u:%g size=%s\n' 2>/dev/null \
+            | sort || find /etc/nginx -maxdepth 4 -type f \
+            -printf '%p mode=%m owner=%u:%g size=%s\n' 2>/dev/null \
             | sort || true
 
           echo '=== sanitized nginx routing directives ==='
@@ -42,7 +44,25 @@ jobs:
             | awk '
                 /^# configuration file / { print; next }
                 /^[[:space:]]*(listen|server_name|root|index|proxy_pass|fastcgi_pass|uwsgi_pass|return|ssl_certificate|ssl_certificate_key|include)[[:space:]]/ { print }
+              ' || nginx -T 2>&1 \
+            | awk '
+                /^# configuration file / { print; next }
+                /^[[:space:]]*(listen|server_name|root|index|proxy_pass|fastcgi_pass|uwsgi_pass|return|ssl_certificate|ssl_certificate_key|include)[[:space:]]/ { print }
               ' || true
+
+          echo '=== Apache virtual hosts ==='
+          apache2ctl -S 2>&1 || true
+
+          echo '=== local HTTP upstream probes ==='
+          for port in 81 7777 8080 8088 8888; do
+            for host in molitvavoina.ru monitoring.molitvavoina.ru localhost; do
+              result="$(curl -k -sS -o /dev/null -D - \
+                --connect-timeout 2 --max-time 5 \
+                -H "Host: $host" "http://127.0.0.1:$port/" 2>/dev/null \
+                | awk 'BEGIN { status=""; location="" } /^HTTP\// { status=$2 } /^Location:/ { location=$2 } END { gsub("\\r", "", location); printf "status=%s location=%s", status, location }')"
+              printf 'port=%s host=%s %s\n' "$port" "$host" "$result"
+            done
+          done
 
           echo '=== web roots ==='
           sudo -n find /var/www -maxdepth 5 -type f \
