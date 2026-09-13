@@ -1,0 +1,74 @@
+name: Legacy host web and mail inventory
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  inventory:
+    runs-on: [self-hosted, Linux, X64, molitva-production]
+    timeout-minutes: 10
+    steps:
+      - name: Inspect legacy web, panel and mail configuration
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+
+          echo '=== service states ==='
+          for service in nginx apache2 exim4 dovecot rspamd spamassassin clamav-daemon; do
+            printf '%-20s ' "$service"
+            systemctl is-active "$service" 2>/dev/null || true
+          done
+
+          echo '=== listening TCP sockets ==='
+          sudo -n ss -lntp 2>/dev/null || ss -lntp 2>/dev/null || true
+
+          echo '=== FastPanel sites ==='
+          if command -v mogwai >/dev/null 2>&1; then
+            sudo -n mogwai sites list 2>/dev/null || mogwai sites list 2>/dev/null || true
+          else
+            echo 'mogwai command not found'
+          fi
+
+          echo '=== nginx configuration files ==='
+          sudo -n find /etc/nginx -maxdepth 4 -type f \
+            -printf '%p mode=%m owner=%u:%g size=%s\n' 2>/dev/null \
+            | sort || true
+
+          echo '=== sanitized nginx routing directives ==='
+          sudo -n nginx -T 2>&1 \
+            | awk '
+                /^# configuration file / { print; next }
+                /^[[:space:]]*(listen|server_name|root|index|proxy_pass|fastcgi_pass|uwsgi_pass|return|ssl_certificate|ssl_certificate_key|include)[[:space:]]/ { print }
+              ' || true
+
+          echo '=== web roots ==='
+          sudo -n find /var/www -maxdepth 5 -type f \
+            \( -name index.html -o -name index.htm -o -name index.php -o -name wp-config.php \) \
+            -printf '%p mode=%m owner=%u:%g size=%s\n' 2>/dev/null \
+            | sort || true
+
+          echo '=== certificate inventory ==='
+          sudo -n find /etc/letsencrypt/live -maxdepth 2 -type l \
+            -printf '%p -> %l\n' 2>/dev/null | sort || true
+          sudo -n find /var/www -maxdepth 6 -type f \
+            \( -name fullchain.pem -o -name cert.pem -o -name privkey.pem \) \
+            -printf '%p mode=%m owner=%u:%g\n' 2>/dev/null | sort || true
+
+          echo '=== Exim TLS routing ==='
+          if command -v exim4 >/dev/null 2>&1; then
+            sudo -n exim4 -bP primary_hostname tls_certificate tls_privatekey 2>/dev/null || true
+          elif command -v exim >/dev/null 2>&1; then
+            sudo -n exim -bP primary_hostname tls_certificate tls_privatekey 2>/dev/null || true
+          fi
+
+          echo '=== Dovecot TLS and listeners ==='
+          if command -v doveconf >/dev/null 2>&1; then
+            sudo -n doveconf -n 2>/dev/null \
+              | grep -E '^(listen|protocols|ssl|ssl_cert|ssl_key)[[:space:]]*=' || true
+          fi
+
+          echo '=== clock ==='
+          timedatectl status 2>/dev/null || true
