@@ -69,4 +69,24 @@ jobs:
             }
           done
 
+          nginx="$(docker ps \
+            --filter label=com.docker.compose.service=nginx \
+            --format '{{.ID}}' | head -n 1)"
+          [[ -n "$nginx" ]] || {
+            echo 'Nginx container is not running' >&2
+            exit 1
+          }
+
+          echo '=== Fresh Loki streams ==='
+          for service in identity content community prayer transcriber; do
+            query="%7Bservice%3D%22${service}%22%7D"
+            response="$(docker exec "$nginx" wget -qO- \
+              "http://loki:3100/loki/api/v1/query_range?query=${query}&limit=1&direction=backward&since=1h")"
+            grep -Fq '"result":[{' <<<"$response" || {
+              echo "$service has no Loki stream in the last hour" >&2
+              exit 1
+            }
+            echo "$service fresh_loki_stream=yes"
+          done
+
           echo 'Production diagnostics passed.'
