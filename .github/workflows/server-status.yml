@@ -72,9 +72,11 @@ jobs:
           echo
           echo '=== recent Loki query sample ==='
           docker exec molitva-nginx-nginx-1 \
-            wget -qO- 'http://loki:3100/loki/api/v1/query?query=%7Bservice%3D~%22.%2B%22%7D&limit=5&direction=backward' || true
+            wget -qO- 'http://loki:3100/loki/api/v1/query_range?query=%7Bservice%3D~%22.%2B%22%7D&limit=5&direction=backward' || true
           echo
           echo '=== recent Loki diagnostics ==='
           docker logs --since 12h --tail 300 molitva-monitoring-loki-1 2>&1 || true
           echo '=== recent Alloy diagnostics ==='
           docker logs --since 12h --tail 300 molitva-monitoring-alloy-1 2>&1 || true
+          echo '=== recent Grafana diagnostics ==='
+          docker logs --since 2h --tail 300 molitva-monitoring-grafana-1 2>&1 || true
