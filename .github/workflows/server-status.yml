@@ -80,3 +80,10 @@ jobs:
           docker logs --since 12h --tail 300 molitva-monitoring-alloy-1 2>&1 || true
           echo '=== recent Grafana diagnostics ==='
           docker logs --since 2h --tail 300 molitva-monitoring-grafana-1 2>&1 || true
+          echo '=== Community readiness ==='
+          docker exec molitva-nginx-nginx-1 \
+            wget -qO- http://community:3001/ready || true
+          echo
+          echo '=== recent Community event-bus diagnostics ==='
+          docker logs --since 15m --tail 300 molitva-community-community-1 2>&1 \
+            | grep -E 'RabbitMQ|EACCES|consumer|connection' || true
