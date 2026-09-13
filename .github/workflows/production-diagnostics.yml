@@ -1,0 +1,72 @@
+name: Production diagnostics
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-diagnostics
+  cancel-in-progress: false
+
+jobs:
+  diagnose:
+    runs-on: [self-hosted, Linux, X64, molitva-production]
+    timeout-minutes: 10
+    environment: production
+    steps:
+      - name: Inspect containers and RabbitMQ consumers
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+
+          echo '=== Running containers ==='
+          docker ps --format 'table {{.Names}}\t{{.Status}}\t{{.Image}}'
+
+          unhealthy="$(docker ps --filter health=unhealthy --format '{{.Names}}')"
+          restarting="$(docker ps --filter status=restarting --format '{{.Names}}')"
+          [[ -z "$unhealthy" ]] || {
+            echo "Unhealthy containers: $unhealthy" >&2
+            exit 1
+          }
+          [[ -z "$restarting" ]] || {
+            echo "Restarting containers: $restarting" >&2
+            exit 1
+          }
+
+          rabbitmq="$(docker ps \
+            --filter label=com.docker.compose.service=rabbitmq \
+            --format '{{.ID}}' | head -n 1)"
+          [[ -n "$rabbitmq" ]] || {
+            echo 'RabbitMQ container is not running' >&2
+            exit 1
+          }
+
+          rabbitmqctl() {
+            docker exec "$rabbitmq" bash -lc '
+              export RABBITMQ_ERLANG_COOKIE="$(cat /run/secrets/rabbitmq_erlang_cookie)"
+              exec gosu rabbitmq rabbitmqctl -q "$@"
+            ' -- "$@"
+          }
+
+          echo '=== RabbitMQ connections ==='
+          rabbitmqctl list_connections user vhost state channels
+
+          echo '=== RabbitMQ queues ==='
+          queues="$(rabbitmqctl list_queues -p /molitva \
+            name messages_ready messages_unacknowledged consumers)"
+          printf '%s\n' "$queues"
+
+          for queue in \
+            community.identity-events \
+            prayer.identity-events \
+            transcriber.jobs; do
+            consumers="$(awk -v queue="$queue" '$1 == queue { print $4 }' <<<"$queues")"
+            [[ "$consumers" =~ ^[1-9][0-9]*$ ]] || {
+              echo "$queue has no active consumer" >&2
+              exit 1
+            }
+          done
+
+          echo 'Production diagnostics passed.'
