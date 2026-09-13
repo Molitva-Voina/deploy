@@ -216,6 +216,35 @@ async function waitForHttp(label, url, accepted) {
   throw new Error(`${label} failed at ${url}: ${lastError}`);
 }
 
+async function waitForCors(label, url, origin) {
+  let lastError = "no response";
+  for (let attempt = 1; attempt <= 6; attempt += 1) {
+    try {
+      const response = await fetch(url, {
+        method: "OPTIONS",
+        headers: {
+          Origin: origin,
+          "Access-Control-Request-Method": "GET",
+        },
+        redirect: "manual",
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (
+        response.status === 204 &&
+        response.headers.get("access-control-allow-origin") === origin
+      ) {
+        console.log(`${label}: ${response.status} ${origin}`);
+        return;
+      }
+      lastError = `HTTP ${response.status}, allow-origin=${response.headers.get("access-control-allow-origin") ?? "missing"}`;
+    } catch (error) {
+      lastError = error.message;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 2_000));
+  }
+  throw new Error(`${label} failed for ${origin}: ${lastError}`);
+}
+
 await waitForContainers();
 
 const apiDomain = env.API_DOMAIN;
@@ -225,6 +254,26 @@ await waitForHttp(
   `https://${apiDomain}/health`,
   (status) => status === 200,
 );
+const browserOrigins = (env.CORS_ORIGINS ?? "")
+  .split(",")
+  .map((origin) => origin.trim())
+  .filter(Boolean);
+if (!browserOrigins.length) throw new Error("CORS_ORIGINS is missing");
+for (const origin of browserOrigins) {
+  for (const endpoint of [
+    "/api/v1/auth/login",
+    "/api/v1/meta",
+    "/api/v1/sessions",
+    "/v1/groups",
+    "/identity/__cors_probe__",
+  ]) {
+    await waitForCors(
+      `CORS ${endpoint}`,
+      `https://${apiDomain}${endpoint}`,
+      origin,
+    );
+  }
+}
 await waitForHttp(
   "Media route",
   `${env.MEDIA_BASE_URL.replace(/\/$/, "")}/getRecord/__deployment_probe__`,

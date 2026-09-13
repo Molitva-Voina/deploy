@@ -133,3 +133,15 @@ They are not invoked by the per-repository GitHub workflows.
 - RabbitMQ is always AMQPS with server verification and a client certificate; `DOCKER` does not weaken it.
 
 The current production layout uses `DOCKER=true`. `api.molitvavoina.ru` publishes application API routes and four S3 prefixes; `media.molitvavoina.ru` publishes Media WebSocket and recordings; `monitoring.molitvavoina.ru` publishes Grafana.
+
+## Browser origins
+
+`CORS_ORIGINS`, `FRONTEND_ORIGINS` and `STORAGE_CORS_ORIGINS` are comma-separated exact origins without
+paths or trailing slashes. They must include both `https://molitvavoina.ru` and the currently served legacy
+frontend origin `https://xn--80aaeb1adqhpdf8b.xn--p1ai`. Because that frontend and
+`api.molitvavoina.ru` are different browser sites, Identity uses `COOKIE_SAME_SITE=none` together with
+`COOKIE_SECURE=true` for its refresh cookie.
+
+The production preflight rejects missing origins, insecure origin URLs and a cookie policy that cannot work
+with the current cross-site frontend layout. The full smoke test verifies API and S3 preflight responses for
+every configured browser origin.

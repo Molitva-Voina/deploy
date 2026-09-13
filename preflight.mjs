@@ -37,8 +37,13 @@ const required = [
   "DOCKER",
   "API_DOMAIN",
   "MONITORING_DOMAIN",
+  "LEGACY_SITE_DOMAIN",
   "CERTBOT_EMAIL",
+  "CORS_ORIGINS",
+  "FRONTEND_ORIGINS",
   "STORAGE_CORS_ORIGINS",
+  "COOKIE_SECURE",
+  "COOKIE_SAME_SITE",
   "PUBLIC_WEB_BASE_URL",
   "MEDIA_PUBLIC_BASE_URL",
   "IDENTITY_BASE_URL",
@@ -214,6 +219,58 @@ for (const name of publicUrls) {
   const url = checkedUrl(name);
   if (url && url.protocol !== "https:")
     errors.push(`${name} must always use https`);
+}
+
+function checkedOrigins(name) {
+  const origins = new Set();
+  const values = (env[name] ?? "")
+    .split(",")
+    .map((value) => value.trim())
+    .filter(Boolean);
+  for (const raw of values) {
+    let url;
+    try {
+      url = new URL(raw);
+    } catch {
+      errors.push(`${name} contains an invalid origin`);
+      continue;
+    }
+    if (url.protocol !== "https:")
+      errors.push(`${name} origins must use https`);
+    if (url.origin !== raw) {
+      errors.push(
+        `${name} entries must be origins without paths or trailing slashes`,
+      );
+    }
+    origins.add(url.origin);
+  }
+  return origins;
+}
+
+const browserOriginLists = new Map([
+  ["CORS_ORIGINS", checkedOrigins("CORS_ORIGINS")],
+  ["FRONTEND_ORIGINS", checkedOrigins("FRONTEND_ORIGINS")],
+  ["STORAGE_CORS_ORIGINS", checkedOrigins("STORAGE_CORS_ORIGINS")],
+]);
+const requiredBrowserOrigins = new Set();
+const publicWebUrl = checkedUrl("PUBLIC_WEB_BASE_URL");
+if (publicWebUrl) requiredBrowserOrigins.add(publicWebUrl.origin);
+if (env.LEGACY_SITE_DOMAIN)
+  requiredBrowserOrigins.add(`https://${env.LEGACY_SITE_DOMAIN}`);
+for (const [name, origins] of browserOriginLists) {
+  for (const origin of requiredBrowserOrigins) {
+    if (!origins.has(origin)) errors.push(`${name} must include ${origin}`);
+  }
+}
+if (env.COOKIE_SECURE?.toLowerCase() !== "true")
+  errors.push("COOKIE_SECURE must be true");
+if (!["lax", "strict", "none"].includes(env.COOKIE_SAME_SITE?.toLowerCase())) {
+  errors.push("COOKIE_SAME_SITE must be lax, strict or none");
+}
+if (env.COOKIE_SAME_SITE?.toLowerCase() !== "none") {
+  errors.push(
+    "COOKIE_SAME_SITE must be none while the frontend and API use different site domains",
+  );
 }
 for (const name of [
   "IDENTITY_RABBITMQ_URL",
