@@ -48,10 +48,30 @@ jobs:
             echo "$signing_keys must have mode 600" >&2
             exit 1
           }
-          sed -i \
-            -e 's|^MEDIA_BASE_URL=.*$|MEDIA_BASE_URL=https://media.molitvavoina.ru|' \
-            -e 's|^MEDIA_PUBLIC_BASE_URL=.*$|MEDIA_PUBLIC_BASE_URL=https://media.molitvavoina.ru|' \
-            "$pending"
+
+          # These values are public deployment policy, not secrets. Keeping the
+          # upsert here makes an older server-side pending file safe to activate
+          # after new browser-origin settings are introduced.
+          upsert_env() {
+            key="$1"
+            value="$2"
+            if grep -q "^${key}=" "$pending"; then
+              sed -i "s|^${key}=.*$|${key}=${value}|" "$pending"
+            else
+              printf '%s=%s\n' "$key" "$value" >> "$pending"
+            fi
+          }
+          browser_origins='https://molitvavoina.ru,https://xn--80aaeb1adqhpdf8b.xn--p1ai'
+          upsert_env FRONTEND_DOMAIN 'molitvavoina.ru'
+          upsert_env LEGACY_SITE_DOMAIN 'xn--80aaeb1adqhpdf8b.xn--p1ai'
+          upsert_env CORS_ORIGINS "$browser_origins"
+          upsert_env FRONTEND_ORIGINS "$browser_origins"
+          upsert_env STORAGE_CORS_ORIGINS "$browser_origins"
+          upsert_env PUBLIC_WEB_BASE_URL 'https://molitvavoina.ru'
+          upsert_env COOKIE_SECURE 'true'
+          upsert_env COOKIE_SAME_SITE 'none'
+          upsert_env MEDIA_BASE_URL 'https://media.molitvavoina.ru'
+          upsert_env MEDIA_PUBLIC_BASE_URL 'https://media.molitvavoina.ru'
           chmod 600 "$pending"
 
           candidate="$(mktemp "$deploy_root/config/.env.prod.candidate.XXXXXX")"
