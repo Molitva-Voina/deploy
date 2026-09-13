@@ -16,6 +16,28 @@ jobs:
         run: |
           set -Eeuo pipefail
 
+          legacy_export=/opt/molitva/legacy-web
+          echo '=== exported legacy nginx routing structure ==='
+          if [[ -r "$legacy_export/nginx-T.txt" ]]; then
+            awk '
+              /^# configuration file / { print; next }
+              /^[[:space:]]*(server|location)([[:space:]]|\{)/ { print; next }
+              /^[[:space:]]*(listen|server_name|root|alias|index|proxy_pass|fastcgi_pass|uwsgi_pass|try_files|rewrite|return|ssl_certificate|ssl_certificate_key|include)[[:space:]]/ { print }
+            ' "$legacy_export/nginx-T.txt"
+          else
+            echo 'nginx-T.txt is not readable'
+          fi
+
+          echo '=== exported Apache virtual hosts ==='
+          if [[ -r "$legacy_export/apache-vhosts.txt" ]]; then
+            sed -n '1,240p' "$legacy_export/apache-vhosts.txt"
+          else
+            echo 'apache-vhosts.txt is not readable'
+          fi
+
+          echo '=== exported web configuration paths ==='
+          find "$legacy_export" -type f -printf '%p mode=%m owner=%u:%g size=%s\n' 2>/dev/null | sort || true
+
           echo '=== service states ==='
           for service in nginx apache2 exim4 dovecot rspamd spamassassin clamav-daemon; do
             printf '%-20s ' "$service"
