@@ -46,3 +46,25 @@ jobs:
           df -h /opt
           echo '=== host nginx service ==='
           systemctl is-active nginx 2>/dev/null || true
+          echo '=== legacy containers ==='
+          for container in worker-container api-microservice redis-container; do
+            docker ps --all --filter "name=^/${container}$" \
+              --format '{{.Names}} {{.Status}}'
+          done
+          echo '=== monitoring log pipeline ==='
+          docker exec molitva-nginx-nginx-1 \
+            wget -qO- http://alloy:12345/-/ready || true
+          echo
+          docker exec molitva-nginx-nginx-1 \
+            wget -qO- http://loki:3100/ready || true
+          echo
+          echo '=== Loki labels ==='
+          docker exec molitva-nginx-nginx-1 \
+            wget -qO- http://loki:3100/loki/api/v1/labels || true
+          echo
+          echo '=== Loki service label values ==='
+          docker exec molitva-nginx-nginx-1 \
+            wget -qO- http://loki:3100/loki/api/v1/label/service/values || true
+          echo
+          echo '=== recent Alloy diagnostics ==='
+          docker logs --since 30m --tail 200 molitva-monitoring-alloy-1 2>&1 || true
