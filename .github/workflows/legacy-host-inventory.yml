@@ -53,6 +53,25 @@ jobs:
           echo '=== Apache virtual hosts ==='
           apache2ctl -S 2>&1 || true
 
+          echo '=== readable nginx include configuration ==='
+          for file in /etc/nginx/nginx.conf /etc/nginx/conf.d/*.conf; do
+            [[ -r "$file" ]] || continue
+            echo "--- $file"
+            sed -n \
+              -e '/^[[:space:]]*include[[:space:]]/p' \
+              -e '/^[[:space:]]*listen[[:space:]]/p' \
+              -e '/^[[:space:]]*server_name[[:space:]]/p' \
+              -e '/^[[:space:]]*proxy_pass[[:space:]]/p' \
+              -e '/^[[:space:]]*root[[:space:]]/p' \
+              "$file"
+          done
+
+          echo '=== FastPanel per-site configuration paths ==='
+          find /var/www -maxdepth 7 -type f \
+            \( -path '*/conf/web/*' -o -path '*/conf/mail/*' \) \
+            -printf '%p mode=%m owner=%u:%g size=%s\n' 2>/dev/null \
+            | sort || true
+
           echo '=== local HTTP upstream probes ==='
           for port in 81 7777 8080 8088 8888; do
             for host in molitvavoina.ru monitoring.molitvavoina.ru localhost; do
@@ -62,6 +81,36 @@ jobs:
                 | awk 'BEGIN { status=""; location="" } /^HTTP\// { status=$2 } /^Location:/ { location=$2 } END { gsub("\\r", "", location); printf "status=%s location=%s", status, location }')"
               printf 'port=%s host=%s %s\n' "$port" "$host" "$result"
             done
+          done
+
+          echo '=== local upstream fingerprints ==='
+          for port in 81 7777 8080 8088; do
+            headers="$(mktemp)"
+            body="$(mktemp)"
+            curl -k -sS --connect-timeout 2 --max-time 5 \
+              -H 'Host: molitvavoina.ru' -D "$headers" -o "$body" \
+              "http://127.0.0.1:$port/" || true
+            printf 'port=%s status=%s server=%s type=%s bytes=%s sha256=%s title=%s\n' \
+              "$port" \
+              "$(awk '/^HTTP\// { value=$2 } END { print value }' "$headers")" \
+              "$(awk -F ': ' 'tolower($1)=="server" { gsub("\\r", "", $2); print $2 }' "$headers" | tail -1)" \
+              "$(awk -F ': ' 'tolower($1)=="content-type" { gsub("\\r", "", $2); print $2 }' "$headers" | tail -1)" \
+              "$(wc -c < "$body")" \
+              "$(sha256sum "$body" | awk '{print $1}')" \
+              "$(tr '\n' ' ' < "$body" | sed -n 's:.*<title[^>]*>\([^<]*\)</title>.*:\1:p' | head -c 120)"
+            rm -f "$headers" "$body"
+          done
+
+          echo '=== Docker-to-host upstream probes ==='
+          gateway="$(docker network inspect molitva-backend --format '{{(index .IPAM.Config 0).Gateway}}')"
+          echo "gateway=$gateway"
+          for port in 81 7777 8080 8088 8888; do
+            if docker exec molitva-nginx-nginx-1 \
+              wget -q --spider -T 3 "http://$gateway:$port/" >/dev/null 2>&1; then
+              printf 'port=%s reachable=yes\n' "$port"
+            else
+              printf 'port=%s reachable=no\n' "$port"
+            fi
           done
 
           echo '=== web roots ==='
