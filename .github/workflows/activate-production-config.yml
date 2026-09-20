@@ -72,6 +72,8 @@ jobs:
           upsert_env COOKIE_SAME_SITE 'none'
           upsert_env MEDIA_BASE_URL 'https://media.molitvavoina.ru'
           upsert_env MEDIA_PUBLIC_BASE_URL 'https://media.molitvavoina.ru'
+          upsert_env ADMINER_UPSTREAM 'adminer:8080'
+          upsert_env DB_ADMIN_HTPASSWD_FILE '/opt/molitva/secrets/db-admin.htpasswd'
           chmod 600 "$pending"
 
           candidate="$(mktemp "$deploy_root/config/.env.prod.candidate.XXXXXX")"
