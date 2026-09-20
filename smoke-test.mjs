@@ -97,7 +97,7 @@ const stacks = [
   {
     name: "nginx",
     files: ["nginx/docker-compose.yml", "nginx/docker-compose.production.yml"],
-    services: ["nginx", "certbot-renew"],
+    services: ["nginx", "adminer", "certbot-renew"],
   },
 ];
 
@@ -253,6 +253,11 @@ await waitForHttp(
   "API health",
   `https://${apiDomain}/health`,
   (status) => status === 200,
+);
+await waitForHttp(
+  "Database admin authentication boundary",
+  `https://${apiDomain}/db/`,
+  (status) => status === 401,
 );
 const browserOrigins = (env.CORS_ORIGINS ?? "")
   .split(",")

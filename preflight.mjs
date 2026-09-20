@@ -39,6 +39,8 @@ const required = [
   "MONITORING_DOMAIN",
   "LEGACY_SITE_DOMAIN",
   "CERTBOT_EMAIL",
+  "ADMINER_UPSTREAM",
+  "DB_ADMIN_HTPASSWD_FILE",
   "CORS_ORIGINS",
   "FRONTEND_ORIGINS",
   "STORAGE_CORS_ORIGINS",
@@ -316,6 +318,37 @@ for (const [name, value] of secretFiles) {
       ? value
       : path.resolve(path.dirname(envFile), value);
     if (!fs.existsSync(file)) errors.push(`${name} does not exist: ${value}`);
+  }
+}
+
+if (env.DB_ADMIN_HTPASSWD_FILE) {
+  const passwordFile = path.isAbsolute(env.DB_ADMIN_HTPASSWD_FILE)
+    ? env.DB_ADMIN_HTPASSWD_FILE
+    : path.resolve(path.dirname(envFile), env.DB_ADMIN_HTPASSWD_FILE);
+  if (fs.existsSync(passwordFile)) {
+    const passwordMode = fs.statSync(passwordFile).mode & 0o777;
+    if (passwordMode & 0o037) {
+      errors.push(
+        `DB_ADMIN_HTPASSWD_FILE permissions are too broad (${passwordMode.toString(8)}); use chmod 600 or 640`,
+      );
+    }
+    const entries = fs
+      .readFileSync(passwordFile, "utf8")
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter((line) => line && !line.startsWith("#"));
+    if (!entries.length) {
+      errors.push("DB_ADMIN_HTPASSWD_FILE must contain at least one user");
+    } else if (
+      entries.some(
+        (line) =>
+          !/^[^:\s]+:\$(?:2[aby]|apr1|5|6)\$/.test(line),
+      )
+    ) {
+      errors.push(
+        "DB_ADMIN_HTPASSWD_FILE must contain htpasswd entries using bcrypt, apr1 or crypt SHA-256/SHA-512 hashes",
+      );
+    }
   }
 }
 const metricsTokenFile = path.isAbsolute(env.MOLITVA_METRICS_TOKEN_FILE ?? "")

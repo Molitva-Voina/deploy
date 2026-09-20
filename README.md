@@ -65,6 +65,22 @@ sudo install -d -o oleg -g oleg -m 700 \
   /opt/molitva/secrets/rabbitmq /opt/molitva/secrets/monitoring
 ```
 
+Create the separate nginx Basic Auth password used by the database editor at
+`https://api.molitvavoina.ru/db/`. On Debian or Ubuntu, `htpasswd` is provided
+by `apache2-utils`:
+
+```bash
+sudo apt-get install apache2-utils
+sudo htpasswd -cB /opt/molitva/secrets/db-admin.htpasswd dbadmin
+sudo chown oleg:oleg /opt/molitva/secrets/db-admin.htpasswd
+sudo chmod 600 /opt/molitva/secrets/db-admin.htpasswd
+```
+
+Keep this password different from every PostgreSQL password. The production
+preflight rejects a missing, weakly hashed, or overly permissive password file.
+Adminer itself has no published host port; after Basic Auth it accepts the
+normal service database credentials documented in the Nginx repository.
+
 Clone each repository into the directory whose name matches `SERVICE_NAME` in its workflow:
 
 ```text
@@ -132,7 +148,7 @@ They are not invoked by the per-repository GitHub workflows.
 - Public storage, Media playback/WebSocket and frontend URLs are always HTTPS.
 - RabbitMQ is always AMQPS with server verification and a client certificate; `DOCKER` does not weaken it.
 
-The current production layout uses `DOCKER=true`. `api.molitvavoina.ru` publishes application API routes and four S3 prefixes; `media.molitvavoina.ru` publishes Media WebSocket and recordings; `monitoring.molitvavoina.ru` publishes Grafana.
+The current production layout uses `DOCKER=true`. `api.molitvavoina.ru` publishes application API routes, four S3 prefixes and the protected `/db/` database editor; `media.molitvavoina.ru` publishes Media WebSocket and recordings; `monitoring.molitvavoina.ru` publishes Grafana.
 
 ## Browser origins
 
