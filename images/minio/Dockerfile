@@ -1,10 +1,12 @@
 ARG GO_IMAGE=golang:1.24.8-alpine3.22@sha256:3d78beb141d98f42337f1252ecf2a5f20374109929a4c3f6817f9e4179cc0ae5
 ARG RUNTIME_IMAGE=alpine:3.22@sha256:5291449c3df73caf6ed85e649dec1b9e818b39a5d8c871e97afc13e9cd5e8fa8
 
-FROM ${GO_IMAGE} AS build
+FROM --platform=$BUILDPLATFORM ${GO_IMAGE} AS build
 
 ARG MINIO_VERSION=RELEASE.2025-10-15T17-29-55Z
 ARG MINIO_COMMIT=9e49d5e7a648f00e26f2246f4dc28e6b07f8c84a
+ARG TARGETOS
+ARG TARGETARCH
 
 RUN apk add --no-cache ca-certificates git
 RUN git clone --depth 1 --branch "${MINIO_VERSION}" https://github.com/minio/minio.git /src \
@@ -12,7 +14,7 @@ RUN git clone --depth 1 --branch "${MINIO_VERSION}" https://github.com/minio/min
 WORKDIR /src
 RUN release_date="${MINIO_VERSION#RELEASE.}" \
     && ldflags="$(MINIO_RELEASE=RELEASE go run buildscripts/gen-ldflags.go "${release_date}")" \
-    && CGO_ENABLED=0 go build -tags kqueue -trimpath --ldflags "${ldflags}" -o /out/minio \
+    && CGO_ENABLED=0 GOOS="${TARGETOS}" GOARCH="${TARGETARCH}" go build -tags kqueue -trimpath --ldflags "${ldflags}" -o /out/minio \
     && mkdir -p /out/licenses \
     && cp LICENSE NOTICE /out/licenses/
 
