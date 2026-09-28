@@ -51,6 +51,29 @@ Optional environment variables:
 
 If the organization supports shared Actions secrets and variables, these four secrets and two variables can be configured once at organization level and restricted to the nine production repositories.
 
+## Pinned MinIO images
+
+The pinned MinIO server and client container images used by this project are no longer available from Quay. The `deploy` repository therefore owns auditable builds from the final archived upstream releases:
+
+- `ghcr.io/molitva-voina/minio:RELEASE.2025-10-15T17-29-55Z`
+- `ghcr.io/molitva-voina/mc:RELEASE.2025-08-13T08-35-41Z`
+
+Run the `Publish pinned storage images` workflow after changing anything under `images/minio` or `images/mc`. The workflow publishes pinned `linux/amd64` and `linux/arm64` images with provenance and an SBOM. It never publishes a floating `latest` tag.
+
+Make both GHCR packages public before updating or deploying a service repository. Public read access keeps development, GitHub-hosted verification and the production Docker host independent from a long-lived registry credential. The source, licenses and exact upstream release tags remain recorded in the images and this repository.
+
+Service Compose files accept `MINIO_IMAGE` and `MINIO_MC_IMAGE` overrides and otherwise use the pinned organization images above. These variables change only the container source; service names, ports, volumes, credentials, S3 endpoints, policies, lifecycle rules and stored data remain unchanged.
+
+Safe rollout order:
+
+1. publish both images and make the GHCR packages public;
+2. verify unauthenticated pulls on the production host;
+3. deploy one non-production or empty-volume instance and run its MinIO initialization job;
+4. back up production volumes and deploy the four storage-owning services one at a time;
+5. run `Bootstrap MinIO monitoring tokens` only after all four MinIO containers are healthy.
+
+Do not delete or recreate an existing MinIO volume during the image replacement. Rolling back only requires setting `MINIO_IMAGE` and `MINIO_MC_IMAGE` to a previously tested mirror and redeploying with the same volume.
+
 ## One-time server preparation
 
 Install Docker Engine, Docker Compose 2.24+, Git, OpenSSL, `curl` and `flock`/util-linux. Use the dedicated deployment user `oleg`. Docker group membership is effectively root-level access.
