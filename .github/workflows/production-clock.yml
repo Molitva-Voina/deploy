@@ -47,9 +47,9 @@ jobs:
           }
 
           trusted_epoch() {
-            local header
-            header="$(curl -fsSI --max-time 15 https://github.com/ \
-              | tr -d '\r' \
+            local headers header
+            headers="$(curl -fsSI --max-time 15 https://github.com/)"
+            header="$(tr -d '\r' <<<"$headers" \
               | awk 'BEGIN { IGNORECASE=1 } /^date:/ { sub(/^[^:]+:[[:space:]]*/, ""); print; exit }')"
             [[ -n "$header" ]] || {
               echo 'Trusted HTTP Date header is unavailable' >&2
@@ -75,19 +75,17 @@ jobs:
 
           if [[ "$REPAIR_CLOCK" == 'true' ]]; then
             echo '=== enabling network time synchronization ==='
-            sudo -n timedatectl set-ntp true
-
-            if command -v chronyc >/dev/null 2>&1 \
-              && { systemctl is-active --quiet chrony || systemctl is-active --quiet chronyd; }; then
-              sudo -n chronyc -a makestep
-            elif systemctl list-unit-files systemd-timesyncd.service --no-legend 2>/dev/null \
-              | grep -q '^systemd-timesyncd\.service'; then
-              sudo -n systemctl restart systemd-timesyncd
+            if ! command -v chronyc >/dev/null 2>&1; then
+              sudo -n apt-get update
+              sudo -n env DEBIAN_FRONTEND=noninteractive apt-get install -y chrony
             fi
+
+            sudo -n systemctl enable --now chrony
+            sudo -n chronyc -a makestep
 
             for _ in {1..10}; do
               sleep 1
-              if timedatectl show --property=NTPSynchronized --value 2>/dev/null | grep -qx true; then
+              if chronyc tracking 2>/dev/null | grep -q '^Leap status[[:space:]]*:[[:space:]]*Normal'; then
                 break
               fi
             done
