@@ -80,6 +80,11 @@ jobs:
           docker logs --since 12h --tail 300 molitva-monitoring-alloy-1 2>&1 || true
           echo '=== recent Grafana diagnostics ==='
           docker logs --since 2h --tail 300 molitva-monitoring-grafana-1 2>&1 || true
+          echo '=== recent Node Exporter diagnostics ==='
+          node_exporter="$(docker ps --filter 'label=com.docker.compose.service=node-exporter' --format '{{.ID}}' | head -n 1)"
+          if [[ -n "$node_exporter" ]]; then
+            docker logs --since 2m --tail 300 "$node_exporter" 2>&1 || true
+          fi
           echo '=== Community readiness ==='
           docker exec molitva-nginx-nginx-1 \
             wget -qO- http://community:3001/ready || true
