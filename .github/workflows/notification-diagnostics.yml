@@ -43,32 +43,33 @@ jobs:
           [[ -n "$prayer_db" && -n "$notifications_db" && -n "$identity_db" && -n "$content_db" ]]
 
           echo '=== Prayer reminder outbox ==='
-          docker exec "$prayer_db" psql -X -U prayer -d prayer -v ON_ERROR_STOP=1 -v session_id="$SESSION_ID" -P pager=off -c \
+          docker exec "$prayer_db" psql -X -U prayer -d prayer -v ON_ERROR_STOP=1 -P pager=off -c \
             "SELECT id, recipient_user_id, topic, status, attempt_count, last_error, created_at, delivered_at
              FROM prayer.outbox
-             WHERE session_id = :'session_id'::bigint AND topic LIKE 'prayer.notification.%'
+             WHERE session_id = $SESSION_ID AND topic LIKE 'prayer.notification.%'
              ORDER BY created_at;"
 
           echo '=== In-app notifications ==='
-          docker exec "$prayer_db" psql -X -U prayer -d prayer -v ON_ERROR_STOP=1 -v session_id="$SESSION_ID" -P pager=off -c \
+          docker exec "$prayer_db" psql -X -U prayer -d prayer -v ON_ERROR_STOP=1 -P pager=off -c \
             "SELECT recipient_user_id, type, created_at, read_at
              FROM prayer.in_app_notifications
-             WHERE payload->>'sessionId' = :'session_id'
+             WHERE payload->>'sessionId' = '$SESSION_ID'
              ORDER BY created_at;"
 
           echo '=== Recipient eligibility (email address intentionally omitted) ==='
-          recipient_ids="$(docker exec "$prayer_db" psql -X -U prayer -d prayer -At -v ON_ERROR_STOP=1 -v session_id="$SESSION_ID" -c \
+          recipient_ids="$(docker exec "$prayer_db" psql -X -U prayer -d prayer -At -v ON_ERROR_STOP=1 -c \
             "SELECT string_agg(DISTINCT recipient_user_id::text, ',')
              FROM prayer.outbox
-             WHERE session_id = :'session_id'::bigint AND topic LIKE 'prayer.notification.%';")"
+             WHERE session_id = $SESSION_ID AND topic LIKE 'prayer.notification.%';")"
           if [[ -n "$recipient_ids" ]]; then
-            docker exec "$identity_db" psql -X -U identity_admin -d identity -v ON_ERROR_STOP=1 -v ids="$recipient_ids" -P pager=off -c \
+            [[ "$recipient_ids" =~ ^[0-9]+(,[0-9]+)*$ ]]
+            docker exec "$identity_db" psql -X -U identity_admin -d identity -v ON_ERROR_STOP=1 -P pager=off -c \
               "SELECT u.id, u.status, (u.email IS NOT NULL) AS has_email,
                       (u.email_verified_at IS NOT NULL) AS email_verified,
                       COALESCE(p.notifications_enabled, false) AS notifications_enabled
                FROM identity.users u
                LEFT JOIN identity.user_preferences p ON p.user_id = u.id
-               WHERE u.id = ANY(string_to_array(:'ids', ',')::bigint[])
+               WHERE u.id IN ($recipient_ids)
                ORDER BY u.id;"
           else
             echo 'No notification recipients found.'
