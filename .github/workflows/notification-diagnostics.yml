@@ -137,13 +137,13 @@ jobs:
             socket.once('secureConnect', () => {
               clearTimeout(timer);
               console.log('smtp_tls_connect=ok');
-              socket.end();
+              socket.destroy();
             });
           } else {
             socket.once('connect', () => {
               clearTimeout(timer);
               console.log('smtp_tcp_connect=ok');
-              socket.end();
+              socket.destroy();
             });
           }
           socket.once('error', (error) => {
