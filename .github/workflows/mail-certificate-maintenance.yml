@@ -59,6 +59,9 @@ jobs:
           fi
           docker run --rm --network host -v /:/host alpine:3.20 \
             chroot /host /usr/sbin/exim4 -bP tls_certificate tls_privatekey
+          echo '=== Exim SNI certificate map ==='
+          docker run --rm -v /:/host:ro alpine:3.20 \
+            sh -lc "cat /host/etc/exim4/certs_map 2>/dev/null || echo 'certs_map is absent'"
 
           echo '=== certificate symlinks ==='
           sudo -n ls -la /etc/letsencrypt/live/molitvavoina.ru 2>&1 || true
