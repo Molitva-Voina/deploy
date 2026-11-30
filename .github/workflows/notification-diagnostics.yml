@@ -1,0 +1,104 @@
+name: Production notification diagnostics
+
+on:
+  workflow_dispatch:
+    inputs:
+      session_id:
+        description: Prayer session numeric ID
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-notification-diagnostics
+  cancel-in-progress: false
+
+jobs:
+  diagnose:
+    runs-on: [self-hosted, Linux, X64, molitva-production]
+    timeout-minutes: 10
+    environment: production
+    steps:
+      - name: Inspect notification pipeline
+        shell: bash
+        env:
+          SESSION_ID: ${{ inputs.session_id }}
+        run: |
+          set -Eeuo pipefail
+          [[ "$SESSION_ID" =~ ^[1-9][0-9]*$ ]]
+
+          container_for() {
+            docker ps --filter "label=com.docker.compose.service=$1" --format '{{.ID}}' | head -n 1
+          }
+
+          prayer_db="$(container_for prayer-db)"
+          notifications_db="$(container_for notifications-db)"
+          identity_db="$(container_for identity-db)"
+          content_db="$(container_for content-db)"
+          prayer_worker="$(container_for prayer-worker)"
+          notifications_worker="$(container_for notifications-worker)"
+          content="$(container_for content)"
+          [[ -n "$prayer_db" && -n "$notifications_db" && -n "$identity_db" && -n "$content_db" ]]
+
+          echo '=== Prayer reminder outbox ==='
+          docker exec "$prayer_db" psql -X -U prayer -d prayer -v ON_ERROR_STOP=1 -v session_id="$SESSION_ID" -P pager=off -c \
+            "SELECT id, recipient_user_id, topic, status, attempt_count, last_error, created_at, delivered_at
+             FROM prayer.outbox
+             WHERE session_id = :'session_id'::bigint AND topic LIKE 'prayer.notification.%'
+             ORDER BY created_at;"
+
+          echo '=== In-app notifications ==='
+          docker exec "$prayer_db" psql -X -U prayer -d prayer -v ON_ERROR_STOP=1 -v session_id="$SESSION_ID" -P pager=off -c \
+            "SELECT recipient_user_id, type, created_at, read_at
+             FROM prayer.in_app_notifications
+             WHERE payload->>'sessionId' = :'session_id'
+             ORDER BY created_at;"
+
+          echo '=== Recipient eligibility (email address intentionally omitted) ==='
+          recipient_ids="$(docker exec "$prayer_db" psql -X -U prayer -d prayer -At -v ON_ERROR_STOP=1 -v session_id="$SESSION_ID" -c \
+            "SELECT string_agg(DISTINCT recipient_user_id::text, ',')
+             FROM prayer.outbox
+             WHERE session_id = :'session_id'::bigint AND topic LIKE 'prayer.notification.%';")"
+          if [[ -n "$recipient_ids" ]]; then
+            docker exec "$identity_db" psql -X -U identity_admin -d identity -v ON_ERROR_STOP=1 -v ids="$recipient_ids" -P pager=off -c \
+              "SELECT u.id, u.status, (u.email IS NOT NULL) AS has_email,
+                      (u.email_verified_at IS NOT NULL) AS email_verified,
+                      COALESCE(p.notifications_enabled, false) AS notifications_enabled
+               FROM identity.users u
+               LEFT JOIN identity.user_preferences p ON p.user_id = u.id
+               WHERE u.id = ANY(string_to_array(:'ids', ',')::bigint[])
+               ORDER BY u.id;"
+          else
+            echo 'No notification recipients found.'
+          fi
+
+          echo '=== Notification deliveries ==='
+          docker exec "$notifications_db" psql -X -U notifications -d notifications -v ON_ERROR_STOP=1 -P pager=off -c \
+            "SELECT id, requested_by, template_code, status, attempt_count, last_error_code,
+                    created_at, delivered_at
+             FROM notifications.notification_deliveries
+             WHERE requested_by = 'prayer' AND created_at >= CURRENT_TIMESTAMP - INTERVAL '30 minutes'
+             ORDER BY created_at;"
+
+          echo '=== Delivery attempts ==='
+          docker exec "$notifications_db" psql -X -U notifications -d notifications -v ON_ERROR_STOP=1 -P pager=off -c \
+            "SELECT a.delivery_id, a.attempt_number, a.result_class, a.smtp_response_code,
+                    a.started_at, a.finished_at
+             FROM notifications.delivery_attempts a
+             JOIN notifications.notification_deliveries d ON d.id = a.delivery_id
+             WHERE d.requested_by = 'prayer' AND d.created_at >= CURRENT_TIMESTAMP - INTERVAL '30 minutes'
+             ORDER BY a.started_at;"
+
+          echo '=== Reminder template ==='
+          docker exec "$content_db" sh -lc \
+            'psql -X -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -P pager=off -c "SELECT code, locale, version, allowed_variables, is_active FROM content.email_templates WHERE code IN ('"'"'prayer.session-reminder'"'"', '"'"'prayer.session-started'"'"') ORDER BY code, locale;"'
+
+          echo '=== Recent safe application logs ==='
+          for container in "$prayer_worker" "$notifications_worker" "$content"; do
+            [[ -n "$container" ]] || continue
+            docker logs --since 30m --tail 500 "$container" 2>&1 \
+              | grep -E 'reminder|delivery_|TEMPLATE_|SMTP_|outbox|Request failed|statusCode' \
+              | tail -n 120 || true
+          done
