@@ -1,0 +1,51 @@
+name: Production mail delivery diagnostics
+
+on:
+  workflow_dispatch:
+    inputs:
+      since:
+        description: Journal lookback understood by journalctl
+        required: true
+        default: 30 minutes ago
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  diagnose:
+    runs-on: [self-hosted, Linux, X64, molitva-production]
+    timeout-minutes: 10
+    environment: production
+    steps:
+      - name: Inspect Exim delivery state
+        shell: bash
+        env:
+          JOURNAL_SINCE: ${{ inputs.since }}
+        run: |
+          set -Eeuo pipefail
+          redact() {
+            sed -E \
+              -e 's/[[:alnum:]._%+~-]+@[[:alnum:].-]+\.[[:alpha:]]{2,}/[REDACTED_EMAIL]/g' \
+              -e 's/(authenticator |A=)[^[:space:]]+/\1[REDACTED]/g'
+          }
+
+          echo '=== Exim queue ==='
+          docker run --rm --network host -v /:/host:ro alpine:3.20 \
+            chroot /host /usr/sbin/exim4 -bp 2>&1 | redact
+
+          echo '=== Exim main log ==='
+          docker run --rm -v /:/host:ro alpine:3.20 sh -lc '
+            for log in /host/var/log/exim4/mainlog /host/var/log/exim/main.log /host/var/log/mail.log; do
+              if test -f "$log"; then
+                echo "--- ${log#/host}"
+                tail -n 1200 "$log"
+              fi
+            done
+          ' 2>&1 | redact
+
+          echo '=== Exim journal ==='
+          docker run --rm --network host --pid host -v /:/host:ro \
+            -e JOURNAL_SINCE alpine:3.20 \
+            chroot /host /usr/bin/journalctl -u exim4 --since "$JOURNAL_SINCE" --no-pager -n 1200 2>&1 \
+            | redact
