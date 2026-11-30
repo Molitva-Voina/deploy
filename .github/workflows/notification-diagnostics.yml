@@ -49,6 +49,15 @@ jobs:
              WHERE session_id = $SESSION_ID AND topic LIKE 'prayer.notification.%'
              ORDER BY created_at;"
 
+          echo '=== Session owner and interested users ==='
+          docker exec "$prayer_db" psql -X -U prayer -d prayer -v ON_ERROR_STOP=1 -P pager=off -c \
+            "SELECT s.id AS session_id, s.created_by_user_id AS owner_user_id,
+                    COALESCE(string_agg(l.user_id::text, ',' ORDER BY l.user_id), '') AS interested_user_ids
+             FROM prayer.prayer_sessions s
+             LEFT JOIN prayer.session_likes l ON l.session_id = s.id
+             WHERE s.id = $SESSION_ID
+             GROUP BY s.id, s.created_by_user_id;"
+
           echo '=== In-app notifications ==='
           docker exec "$prayer_db" psql -X -U prayer -d prayer -v ON_ERROR_STOP=1 -P pager=off -c \
             "SELECT recipient_user_id, type, created_at, read_at
@@ -95,6 +104,47 @@ jobs:
           echo '=== Reminder template ==='
           docker exec "$content_db" sh -lc \
             'psql -X -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -P pager=off -c "SELECT code, locale, version, allowed_variables, is_active FROM content.email_templates WHERE code IN ('"'"'prayer.session-reminder'"'"', '"'"'prayer.session-started'"'"') ORDER BY code, locale;"'
+
+          echo '=== Safe SMTP configuration and connectivity ==='
+          docker exec "$notifications_worker" node - <<'NODE'
+          const net = require('node:net');
+          const tls = require('node:tls');
+          const host = process.env.SMTP_HOST || '';
+          const port = Number(process.env.SMTP_PORT || 0);
+          const secure = /^(1|true|yes)$/i.test(process.env.SMTP_SECURE || '');
+          const requireTls = /^(1|true|yes)$/i.test(process.env.SMTP_REQUIRE_TLS || '');
+          const from = process.env.MAIL_FROM_ADDRESS || '';
+          const hostLooksPlaceholder = !host || /change[_-]?me|example\.test/i.test(host);
+          const fromLooksPlaceholder = !from || /change[_-]?me|example\.test/i.test(from);
+          console.log(JSON.stringify({
+            port,
+            secure,
+            requireTls,
+            hasUsername: Boolean(process.env.SMTP_USERNAME),
+            hasPassword: Boolean(process.env.SMTP_PASSWORD),
+            hostLooksPlaceholder,
+            fromLooksPlaceholder,
+          }));
+          const socket = secure
+            ? tls.connect({ host, port, servername: host, rejectUnauthorized: true })
+            : net.connect({ host, port });
+          const timer = setTimeout(() => socket.destroy(new Error('SMTP_PROBE_TIMEOUT')), 10000);
+          socket.once('connect', () => {
+            clearTimeout(timer);
+            console.log('smtp_tcp_connect=ok');
+            socket.end();
+          });
+          socket.once('secureConnect', () => {
+            clearTimeout(timer);
+            console.log('smtp_tls_connect=ok');
+            socket.end();
+          });
+          socket.once('error', (error) => {
+            clearTimeout(timer);
+            console.log(`smtp_connect_error=${String(error.code || error.message).slice(0, 64)}`);
+            process.exitCode = 2;
+          });
+          NODE
 
           echo '=== Recent safe application logs ==='
           for container in "$prayer_worker" "$notifications_worker" "$content"; do
