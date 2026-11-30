@@ -133,16 +133,19 @@ jobs:
             ? tls.connect({ host, port, servername: host, rejectUnauthorized: true })
             : net.connect({ host, port });
           const timer = setTimeout(() => socket.destroy(new Error('SMTP_PROBE_TIMEOUT')), 10000);
-          socket.once('connect', () => {
-            clearTimeout(timer);
-            console.log('smtp_tcp_connect=ok');
-            socket.end();
-          });
-          socket.once('secureConnect', () => {
-            clearTimeout(timer);
-            console.log('smtp_tls_connect=ok');
-            socket.end();
-          });
+          if (secure) {
+            socket.once('secureConnect', () => {
+              clearTimeout(timer);
+              console.log('smtp_tls_connect=ok');
+              socket.end();
+            });
+          } else {
+            socket.once('connect', () => {
+              clearTimeout(timer);
+              console.log('smtp_tcp_connect=ok');
+              socket.end();
+            });
+          }
           socket.once('error', (error) => {
             clearTimeout(timer);
             console.log(`smtp_connect_error=${String(error.code || error.message).slice(0, 64)}`);
