@@ -69,7 +69,7 @@ jobs:
 
           echo '=== host certificate metadata ==='
           docker run --rm -v /:/host:ro alpine:3.20 sh -lc \
-            "find /host/etc/exim4 /host/etc/ssl /host/etc/letsencrypt -type f \
+            "find /host/etc/exim4 /host/etc/letsencrypt/live -type f \
               \( -name '*.pem' -o -name '*.crt' \) 2>/dev/null | sort" \
             | while read -r certificate; do
                 metadata="$(openssl x509 -in <(docker run --rm -v /:/host:ro alpine:3.20 cat "$certificate") \
