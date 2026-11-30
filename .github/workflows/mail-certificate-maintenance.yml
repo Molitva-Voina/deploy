@@ -48,7 +48,7 @@ jobs:
           sudo -n certbot certificates 2>&1 || true
 
           echo '=== certificate tooling through deployment runtime ==='
-          docker run --rm --network host -v /:/host:ro alpine:3.20 \
+          docker run --rm --network host -v /:/host alpine:3.20 \
             chroot /host /usr/bin/certbot certificates
 
           echo '=== Exim TLS paths ==='
