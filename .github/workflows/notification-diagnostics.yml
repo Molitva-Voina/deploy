@@ -114,14 +114,18 @@ jobs:
           const secure = /^(1|true|yes)$/i.test(process.env.SMTP_SECURE || '');
           const requireTls = /^(1|true|yes)$/i.test(process.env.SMTP_REQUIRE_TLS || '');
           const from = process.env.MAIL_FROM_ADDRESS || '';
+          const username = process.env.SMTP_USERNAME || '';
           const hostLooksPlaceholder = !host || /change[_-]?me|example\.test/i.test(host);
           const fromLooksPlaceholder = !from || /change[_-]?me|example\.test/i.test(from);
           console.log(JSON.stringify({
+            host,
             port,
             secure,
             requireTls,
             hasUsername: Boolean(process.env.SMTP_USERNAME),
             hasPassword: Boolean(process.env.SMTP_PASSWORD),
+            usernameDomain: username.includes('@') ? username.split('@').pop() : null,
+            fromDomain: from.includes('@') ? from.split('@').pop() : null,
             hostLooksPlaceholder,
             fromLooksPlaceholder,
           }));
