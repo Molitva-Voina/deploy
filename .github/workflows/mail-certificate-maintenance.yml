@@ -57,13 +57,37 @@ jobs:
           elif command -v exim >/dev/null 2>&1; then
             sudo -n exim -bP tls_certificate tls_privatekey 2>&1 || true
           fi
+          docker run --rm --network host -v /:/host alpine:3.20 \
+            chroot /host /usr/sbin/exim4 -bP tls_certificate tls_privatekey
 
           echo '=== certificate symlinks ==='
           sudo -n ls -la /etc/letsencrypt/live/molitvavoina.ru 2>&1 || true
           sudo -n find /etc/letsencrypt/renewal -maxdepth 1 -type f -printf '%f\n' 2>&1 || true
           docker run --rm -v /:/host:ro alpine:3.20 \
-            sh -lc "ls -la /host/etc/letsencrypt/live/molitvavoina.ru && \
-              sed -E '/^(account|email)[[:space:]]*=/d' /host/etc/letsencrypt/renewal/molitvavoina.ru.conf"
+            sh -lc "ls -la /host/etc/letsencrypt/live 2>/dev/null || true; \
+              find /host/etc/letsencrypt/renewal -maxdepth 1 -type f -name '*.conf' -print 2>/dev/null || true"
+
+          echo '=== host certificate metadata ==='
+          docker run --rm -v /:/host:ro alpine:3.20 sh -lc \
+            "find /host/etc/exim4 /host/etc/ssl /host/etc/letsencrypt -type f \
+              \( -name '*.pem' -o -name '*.crt' \) 2>/dev/null | sort" \
+            | while read -r certificate; do
+                metadata="$(openssl x509 -in <(docker run --rm -v /:/host:ro alpine:3.20 cat "$certificate") \
+                  -noout -subject -issuer -dates 2>/dev/null || true)"
+                if [[ -n "$metadata" ]]; then
+                  echo "--- ${certificate#/host}"
+                  printf '%s\n' "$metadata"
+                fi
+              done
+
+          echo '=== Docker Nginx certificate metadata ==='
+          nginx_container="$(docker ps --filter 'label=com.docker.compose.service=nginx' --format '{{.ID}}' | head -n 1)"
+          [[ -n "$nginx_container" ]]
+          docker exec "$nginx_container" find /etc/letsencrypt/live -type f -o -type l | sort
+          for certificate in $(docker exec "$nginx_container" find /etc/letsencrypt/live -name fullchain.pem); do
+            echo "--- $certificate"
+            docker exec "$nginx_container" openssl x509 -in "$certificate" -noout -subject -issuer -dates
+          done
 
           echo '=== live SMTP certificate ==='
           timeout 15 openssl s_client -connect 127.0.0.1:465 -servername molitvavoina.ru </dev/null 2>/dev/null \
