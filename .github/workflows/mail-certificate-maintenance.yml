@@ -1,0 +1,87 @@
+name: Production mail certificate maintenance
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: Inspect configuration or renew the molitvavoina.ru certificate
+        required: true
+        default: inspect
+        type: choice
+        options:
+          - inspect
+          - renew
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-mail-certificate-maintenance
+  cancel-in-progress: false
+
+jobs:
+  maintain:
+    runs-on: [self-hosted, Linux, X64, molitva-production]
+    timeout-minutes: 15
+    environment: production
+    steps:
+      - name: Inspect mail certificate
+        if: inputs.action == 'inspect'
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          echo '=== host and privileges ==='
+          hostname
+          id
+          if sudo -n true; then
+            echo 'passwordless_sudo=yes'
+          else
+            echo 'passwordless_sudo=no'
+          fi
+
+          echo '=== services ==='
+          systemctl is-active exim4 2>/dev/null || true
+          systemctl is-active nginx 2>/dev/null || true
+
+          echo '=== certificate tooling ==='
+          command -v certbot || true
+          sudo -n certbot certificates 2>&1 || true
+
+          echo '=== Exim TLS paths ==='
+          if command -v exim4 >/dev/null 2>&1; then
+            sudo -n exim4 -bP tls_certificate tls_privatekey 2>&1 || true
+          elif command -v exim >/dev/null 2>&1; then
+            sudo -n exim -bP tls_certificate tls_privatekey 2>&1 || true
+          fi
+
+          echo '=== certificate symlinks ==='
+          sudo -n ls -la /etc/letsencrypt/live/molitvavoina.ru 2>&1 || true
+          sudo -n find /etc/letsencrypt/renewal -maxdepth 1 -type f -printf '%f\n' 2>&1 || true
+
+          echo '=== live SMTP certificate ==='
+          timeout 15 openssl s_client -connect 127.0.0.1:465 -servername molitvavoina.ru </dev/null 2>/dev/null \
+            | openssl x509 -noout -subject -issuer -dates -fingerprint -sha256
+
+      - name: Renew and verify mail certificate
+        if: inputs.action == 'renew'
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          sudo -n true
+          command -v certbot >/dev/null
+
+          sudo -n certbot renew --cert-name molitvavoina.ru --non-interactive
+          sudo -n systemctl reload exim4
+          if systemctl is-active --quiet nginx; then
+            sudo -n systemctl reload nginx
+          fi
+
+          echo '=== renewed certificate ==='
+          certificate="$({ timeout 15 openssl s_client -connect 127.0.0.1:465 -servername molitvavoina.ru </dev/null 2>/dev/null || true; } \
+            | openssl x509 -noout -subject -issuer -dates -fingerprint -sha256)"
+          printf '%s\n' "$certificate"
+
+          end_date="$(printf '%s\n' "$certificate" | sed -n 's/^notAfter=//p')"
+          [[ -n "$end_date" ]]
+          openssl x509 -checkend 604800 -noout \
+            < <(timeout 15 openssl s_client -connect 127.0.0.1:465 -servername molitvavoina.ru </dev/null 2>/dev/null)
