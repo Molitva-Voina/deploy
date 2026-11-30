@@ -34,6 +34,12 @@ jobs:
           docker run --rm --network host -v /:/host:ro alpine:3.20 \
             chroot /host /usr/sbin/exim4 -bp 2>&1 | redact
 
+          echo '=== Exim outbound transport ==='
+          docker run --rm --network host -v /:/host:ro alpine:3.20 \
+            chroot /host /usr/sbin/exim4 -bP transport remote_smtp 2>&1 \
+            | grep -E '^(remote_smtp|[[:space:]]+(dkim_|driver|hosts_|interface|return_path|transport_filter))' \
+            | redact
+
           echo '=== Exim main log ==='
           docker run --rm -v /:/host:ro alpine:3.20 sh -lc '
             for log in /host/var/log/exim4/mainlog /host/var/log/exim/main.log /host/var/log/mail.log; do
