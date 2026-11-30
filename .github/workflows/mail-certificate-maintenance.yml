@@ -135,3 +135,26 @@ jobs:
           [[ -n "$end_date" ]]
           openssl x509 -checkend 604800 -noout \
             < <(timeout 15 openssl s_client -connect 127.0.0.1:465 -servername molitvavoina.ru </dev/null 2>/dev/null)
+
+          echo '=== SMTP authentication ==='
+          notifications_worker="$(docker ps --filter 'label=com.docker.compose.service=notifications-worker' --format '{{.ID}}' | head -n 1)"
+          [[ -n "$notifications_worker" ]]
+          docker exec -i "$notifications_worker" node - <<'NODE'
+          const nodemailer = require('nodemailer');
+          const enabled = (value) => /^(1|true|yes)$/i.test(value || '');
+          const transporter = nodemailer.createTransport({
+            host: process.env.SMTP_HOST,
+            port: Number(process.env.SMTP_PORT),
+            secure: enabled(process.env.SMTP_SECURE),
+            requireTLS: enabled(process.env.SMTP_REQUIRE_TLS),
+            auth: process.env.SMTP_USERNAME
+              ? { user: process.env.SMTP_USERNAME, pass: process.env.SMTP_PASSWORD }
+              : undefined,
+            tls: { rejectUnauthorized: true },
+            connectionTimeout: 10_000,
+            socketTimeout: 30_000,
+          });
+          transporter.verify()
+            .then(() => console.log('smtp_authentication=ok'))
+            .finally(() => transporter.close());
+          NODE
