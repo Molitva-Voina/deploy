@@ -75,21 +75,36 @@ jobs:
 
           if [[ "$REPAIR_CLOCK" == 'true' ]]; then
             echo '=== enabling network time synchronization ==='
-            if ! command -v chronyc >/dev/null 2>&1; then
-              sudo -n apt-get update
-              sudo -n env DEBIAN_FRONTEND=noninteractive apt-get install -y chrony
+            if sudo -n true 2>/dev/null; then
+              if ! command -v chronyc >/dev/null 2>&1; then
+                sudo -n apt-get update
+                sudo -n env DEBIAN_FRONTEND=noninteractive apt-get install -y chrony
+              fi
+
+              sudo -n systemctl enable --now chrony
+              sudo -n chronyc -a makestep
+            else
+              docker rm --force molitva-clock-sync >/dev/null 2>&1 || true
+              docker run --detach \
+                --name molitva-clock-sync \
+                --restart unless-stopped \
+                --network host \
+                --cap-add SYS_TIME \
+                --cap-add SYS_NICE \
+                alpine:3.22 \
+                sh -ec 'apk add --no-cache chrony && exec chronyd -d -s'
             fi
 
-            sudo -n systemctl enable --now chrony
-            sudo -n chronyc -a makestep
-
-            for _ in {1..10}; do
+            for _ in {1..30}; do
               sleep 1
-              if chronyc tracking 2>/dev/null | grep -q '^Leap status[[:space:]]*:[[:space:]]*Normal'; then
+              if { chronyc tracking 2>/dev/null \
+                || docker exec molitva-clock-sync chronyc tracking 2>/dev/null; } \
+                | grep -q '^Leap status[[:space:]]*:[[:space:]]*Normal'; then
                 break
               fi
             done
 
+            docker logs --tail 30 molitva-clock-sync 2>/dev/null || true
             print_clock_state
           fi
 
