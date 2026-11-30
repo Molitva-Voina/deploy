@@ -80,6 +80,23 @@ jobs:
                LEFT JOIN identity.user_preferences p ON p.user_id = u.id
                WHERE u.id IN ($recipient_ids)
                ORDER BY u.id;"
+
+            echo '=== Recipient OAuth links (addresses omitted) ==='
+            docker exec "$identity_db" psql -X -U identity_admin -d identity -v ON_ERROR_STOP=1 -P pager=off -c \
+              "SELECT user_id, provider, (provider_email IS NOT NULL) AS has_provider_email,
+                      provider_email_verified, linked_at, last_login_at
+               FROM identity.oauth_accounts
+               WHERE user_id IN ($recipient_ids)
+               ORDER BY user_id, provider;"
+
+            echo '=== Recent OAuth login routing ==='
+            docker exec "$identity_db" psql -X -U identity_admin -d identity -v ON_ERROR_STOP=1 -P pager=off -c \
+              "SELECT e.user_id, a.provider, e.event_type, e.success, e.created_at
+               FROM identity.auth_events e
+               LEFT JOIN identity.oauth_accounts a ON a.id = e.oauth_account_id
+               WHERE e.created_at >= CURRENT_TIMESTAMP - INTERVAL '30 minutes'
+                 AND e.event_type IN ('oauth_login_success', 'oauth_account_linked')
+               ORDER BY e.created_at;"
           else
             echo 'No notification recipients found.'
           fi
