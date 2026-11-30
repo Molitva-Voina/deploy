@@ -106,7 +106,7 @@ jobs:
             'psql -X -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -P pager=off -c "SELECT code, locale, version, allowed_variables, is_active FROM content.email_templates WHERE code IN ('"'"'prayer.session-reminder'"'"', '"'"'prayer.session-started'"'"') ORDER BY code, locale;"'
 
           echo '=== Safe SMTP configuration and connectivity ==='
-          docker exec "$notifications_worker" node - <<'NODE'
+          docker exec -i "$notifications_worker" node - <<'NODE'
           const net = require('node:net');
           const tls = require('node:tls');
           const host = process.env.SMTP_HOST || '';
