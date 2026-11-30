@@ -1,16 +1,18 @@
 name: Production mail certificate maintenance
 
 on:
+  schedule:
+    - cron: '17 */12 * * *'
   workflow_dispatch:
     inputs:
       action:
-        description: Inspect configuration or renew the molitvavoina.ru certificate
+        description: Inspect configuration or synchronize the current web certificate to Exim
         required: true
         default: inspect
         type: choice
         options:
           - inspect
-          - renew
+          - sync
 
 permissions:
   contents: read
@@ -96,21 +98,32 @@ jobs:
           timeout 15 openssl s_client -connect 127.0.0.1:465 -servername molitvavoina.ru </dev/null 2>/dev/null \
             | openssl x509 -noout -subject -issuer -dates -fingerprint -sha256
 
-      - name: Renew and verify mail certificate
-        if: inputs.action == 'renew'
+      - name: Synchronize and verify mail certificate
+        if: inputs.action == 'sync' || github.event_name == 'schedule'
         shell: bash
         run: |
           set -Eeuo pipefail
-          docker run --rm --privileged --network host --pid host -v /:/host alpine:3.20 \
-            chroot /host /usr/bin/certbot renew --cert-name molitvavoina.ru --non-interactive
+          nginx_container="$(docker ps --filter 'label=com.docker.compose.service=nginx' --format '{{.ID}}' | head -n 1)"
+          [[ -n "$nginx_container" ]]
+
+          docker run --rm --volumes-from "$nginx_container":ro \
+            -v /etc/exim4/ssl:/target alpine:3.20 sh -euc '
+              certificate=/etc/letsencrypt/live/molitvavoina-frontend/fullchain.pem
+              private_key=/etc/letsencrypt/live/molitvavoina-frontend/privkey.pem
+              test -s "$certificate"
+              test -s "$private_key"
+              cp "$certificate" /target/.molitvavoina.ru.crt.next
+              cp "$private_key" /target/.molitvavoina.ru.key.next
+              chmod 0644 /target/.molitvavoina.ru.crt.next
+              chmod 0600 /target/.molitvavoina.ru.key.next
+              mv -f /target/.molitvavoina.ru.crt.next /target/molitvavoina.ru.crt
+              mv -f /target/.molitvavoina.ru.key.next /target/molitvavoina.ru.key
+            '
+
           docker run --rm --privileged --network host --pid host -v /:/host alpine:3.20 \
             chroot /host /usr/bin/systemctl reload exim4
-          if systemctl is-active --quiet nginx; then
-            docker run --rm --privileged --network host --pid host -v /:/host alpine:3.20 \
-              chroot /host /usr/bin/systemctl reload nginx
-          fi
 
-          echo '=== renewed certificate ==='
+          echo '=== synchronized certificate ==='
           certificate="$({ timeout 15 openssl s_client -connect 127.0.0.1:465 -servername molitvavoina.ru </dev/null 2>/dev/null || true; } \
             | openssl x509 -noout -subject -issuer -dates -fingerprint -sha256)"
           printf '%s\n' "$certificate"
