@@ -1,0 +1,98 @@
+name: Production clock diagnostics and repair
+
+on:
+  workflow_dispatch:
+    inputs:
+      repair:
+        description: Enable NTP and force a safe clock step
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-clock
+  cancel-in-progress: false
+
+jobs:
+  clock:
+    runs-on: [self-hosted, Linux, X64, molitva-production]
+    timeout-minutes: 5
+    environment: production
+    steps:
+      - name: Inspect and optionally repair host clock
+        shell: bash
+        env:
+          REPAIR_CLOCK: ${{ inputs.repair }}
+        run: |
+          set -Eeuo pipefail
+
+          print_clock_state() {
+            echo '=== UTC clock ==='
+            date -u --iso-8601=seconds
+            echo '=== timedatectl ==='
+            timedatectl status || true
+            timedatectl show \
+              --property=Timezone \
+              --property=NTPSynchronized \
+              --property=NTP \
+              --property=CanNTP || true
+            echo '=== time services ==='
+            systemctl is-active systemd-timesyncd 2>/dev/null || true
+            systemctl is-active chrony 2>/dev/null || true
+            systemctl is-active chronyd 2>/dev/null || true
+            command -v chronyc >/dev/null && chronyc tracking || true
+          }
+
+          trusted_epoch() {
+            local header
+            header="$(curl -fsSI --max-time 15 https://github.com/ \
+              | tr -d '\r' \
+              | awk 'BEGIN { IGNORECASE=1 } /^date:/ { sub(/^[^:]+:[[:space:]]*/, ""); print; exit }')"
+            [[ -n "$header" ]] || {
+              echo 'Trusted HTTP Date header is unavailable' >&2
+              return 1
+            }
+            date -u -d "$header" +%s
+          }
+
+          verify_drift() {
+            local reference local_time drift absolute
+            reference="$(trusted_epoch)"
+            local_time="$(date -u +%s)"
+            drift=$((local_time - reference))
+            absolute=${drift#-}
+            echo "clock_drift_seconds=$drift"
+            if (( absolute > 30 )); then
+              echo "Production clock drift exceeds 30 seconds" >&2
+              return 1
+            fi
+          }
+
+          print_clock_state
+
+          if [[ "$REPAIR_CLOCK" == 'true' ]]; then
+            echo '=== enabling network time synchronization ==='
+            sudo -n timedatectl set-ntp true
+
+            if command -v chronyc >/dev/null 2>&1 \
+              && { systemctl is-active --quiet chrony || systemctl is-active --quiet chronyd; }; then
+              sudo -n chronyc -a makestep
+            elif systemctl list-unit-files systemd-timesyncd.service --no-legend 2>/dev/null \
+              | grep -q '^systemd-timesyncd\.service'; then
+              sudo -n systemctl restart systemd-timesyncd
+            fi
+
+            for _ in {1..10}; do
+              sleep 1
+              if timedatectl show --property=NTPSynchronized --value 2>/dev/null | grep -qx true; then
+                break
+              fi
+            done
+
+            print_clock_state
+          fi
+
+          verify_drift
