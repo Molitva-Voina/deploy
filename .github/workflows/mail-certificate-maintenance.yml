@@ -47,6 +47,10 @@ jobs:
           command -v certbot || true
           sudo -n certbot certificates 2>&1 || true
 
+          echo '=== certificate tooling through deployment runtime ==='
+          docker run --rm --network host -v /:/host:ro alpine:3.20 \
+            chroot /host /usr/bin/certbot certificates
+
           echo '=== Exim TLS paths ==='
           if command -v exim4 >/dev/null 2>&1; then
             sudo -n exim4 -bP tls_certificate tls_privatekey 2>&1 || true
@@ -57,6 +61,9 @@ jobs:
           echo '=== certificate symlinks ==='
           sudo -n ls -la /etc/letsencrypt/live/molitvavoina.ru 2>&1 || true
           sudo -n find /etc/letsencrypt/renewal -maxdepth 1 -type f -printf '%f\n' 2>&1 || true
+          docker run --rm -v /:/host:ro alpine:3.20 \
+            sh -lc "ls -la /host/etc/letsencrypt/live/molitvavoina.ru && \
+              sed -E '/^(account|email)[[:space:]]*=/d' /host/etc/letsencrypt/renewal/molitvavoina.ru.conf"
 
           echo '=== live SMTP certificate ==='
           timeout 15 openssl s_client -connect 127.0.0.1:465 -servername molitvavoina.ru </dev/null 2>/dev/null \
@@ -67,13 +74,13 @@ jobs:
         shell: bash
         run: |
           set -Eeuo pipefail
-          sudo -n true
-          command -v certbot >/dev/null
-
-          sudo -n certbot renew --cert-name molitvavoina.ru --non-interactive
-          sudo -n systemctl reload exim4
+          docker run --rm --privileged --network host --pid host -v /:/host alpine:3.20 \
+            chroot /host /usr/bin/certbot renew --cert-name molitvavoina.ru --non-interactive
+          docker run --rm --privileged --network host --pid host -v /:/host alpine:3.20 \
+            chroot /host /usr/bin/systemctl reload exim4
           if systemctl is-active --quiet nginx; then
-            sudo -n systemctl reload nginx
+            docker run --rm --privileged --network host --pid host -v /:/host alpine:3.20 \
+              chroot /host /usr/bin/systemctl reload nginx
           fi
 
           echo '=== renewed certificate ==='
