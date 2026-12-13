@@ -2,6 +2,11 @@ name: Production diagnostics
 
 on:
   workflow_dispatch:
+    inputs:
+      inspect_prayer_dlq:
+        description: Summarize up to 50 dead letters without consuming them
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -68,6 +73,26 @@ jobs:
               exit 1
             }
           done
+
+          if [[ "${{ inputs.inspect_prayer_dlq }}" == "true" ]]; then
+            ready="$(awk '$1 == "prayer.identity-events.dlq" {print $2}' <<<"$queues")"
+            [[ "$ready" =~ ^[0-9]+$ ]]
+            for ((i=1; i<=ready && i<=50; i++)); do
+              docker exec "$rabbitmq" bash -lc '
+                export RABBITMQ_ERLANG_COOKIE="$(cat /run/secrets/rabbitmq_erlang_cookie)"
+                exec gosu rabbitmq rabbitmq-queues -q peek -p /molitva prayer.identity-events.dlq "$1" --formatter json
+              ' -- "$i" | python3 -c '
+          import json, sys
+          message = json.load(sys.stdin)["message"]
+          known = ["identity.account." + item + ".v1" for item in ("created", "email-verified", "blocked", "deleted", "unblocked")]
+          known += ["transcriber.transcription." + item + ".v1" for item in ("succeeded", "failed")]
+          metadata = str([message.get("type"), message.get("header.x-death")])
+          topic = next((name for name in known if name in metadata), "other")
+          reason = message.get("header.x-first-death-reason")
+          print(topic, reason if reason in ("rejected", "expired", "delivery_limit", "maxlen") else "other")
+          '
+            done | sort | uniq -c
+          fi
 
           nginx="$(docker ps \
             --filter label=com.docker.compose.service=nginx \
