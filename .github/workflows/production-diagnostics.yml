@@ -7,6 +7,10 @@ on:
         description: Summarize up to 50 dead letters without consuming them
         type: boolean
         default: false
+      reconcile_prayer_inbox:
+        description: Finish verified creation and email verification events in Prayer, retaining dead letters
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -74,7 +78,9 @@ jobs:
             }
           done
 
-          if [[ "${{ inputs.inspect_prayer_dlq }}" == "true" ]]; then
+          if [[ "${{ inputs.inspect_prayer_dlq }}" == "true" || "${{ inputs.reconcile_prayer_inbox }}" == "true" ]]; then
+            ids="$(mktemp)"
+            trap 'rm -f -- "$ids"' EXIT
             ready="$(awk '$1 == "prayer.identity-events.dlq" {print $2}' <<<"$queues")"
             [[ "$ready" =~ ^[0-9]+$ ]]
             for ((i=1; i<=ready && i<=50; i++)); do
@@ -89,9 +95,17 @@ jobs:
           metadata = str([message.get("type"), message.get("header.x-death")])
           topic = next((name for name in known if name in metadata), "other")
           reason = message.get("header.x-first-death-reason")
+          if topic in ("identity.account.created.v1", "identity.account.email-verified.v1") and reason == "rejected":
+              with open(sys.argv[1], "a", encoding="utf-8") as file:
+                  print(json.dumps({"eventId": message.get("message_id"), "type": topic[9:-3]}), file=file)
           print(topic, reason if reason in ("rejected", "expired", "delivery_limit", "maxlen") else "other")
-          '
+          ' "$ids"
             done | sort | uniq -c
+            if [[ "${{ inputs.reconcile_prayer_inbox }}" == "true" ]]; then
+              prayer="$(docker ps --filter label=com.docker.compose.service=prayer --format '{{.ID}}' | head -n 1)"
+              [[ -n "$prayer" ]]
+              docker exec -i --user node "$prayer" node scripts/reconcile-identity-inbox.js < "$ids"
+            fi
           fi
 
           nginx="$(docker ps \
