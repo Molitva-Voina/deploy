@@ -1,12 +1,12 @@
 {
-  "community": "c2862253a30190030326efe0943a6944c08865dd",
-  "content": "4a9f1f1c1370d87ab8cab471afa2c08056ad5365",
+  "community": "a3de8e995700abd6ac260cc8281b772ec280e946",
+  "content": "e8df354aa9c4ff74df61ca756a1e031a747f37ee",
   "event-bus": "d26968f5e94d0af711092b1b45f116c49b516c68",
-  "identity": "8dfeb605dc7429a76b206d290ba4f568cd6040f0",
+  "identity": "6e0f74ea220b04deb4946b7c81e987d8508d4170",
   "monitoring": "5af94629cdedc30906d83bcac550485f7e9222eb",
   "nginx": "72d559cabdfca419a9d93eb20431ef60d3b174de",
   "notifications": "4c926674a8dc724d791dede125b7c3a4b97b02e3",
   "pray_rep": "d7f14ef8b41bd75cd8375e51a3140e8bae420cd5",
-  "prayer": "4f512b6e9f1bbbd1dc035d97098531f4beb91942",
-  "site": "7b2f60343d0a2fd098689be344011aaaa75a2561"
+  "prayer": "8015cb5a040ebd1480a9d3c254add0e16980080e",
+  "site": "b0f428563681e3f9f0df1c551e3795d72ca73642"
 }
