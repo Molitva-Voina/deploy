@@ -1,0 +1,20 @@
+{
+  "name": "@molitva/legacy-parity",
+  "version": "1.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.14.0"
+  },
+  "packageManager": "pnpm@10.15.1",
+  "scripts": {
+    "legacy:dry-run": "node src/cli.js --dry-run",
+    "legacy:apply": "node src/cli.js --apply",
+    "external:preflight": "node src/external-preflight.js",
+    "test": "node --test tests/*.test.js"
+  },
+  "dependencies": {
+    "@aws-sdk/client-s3": "^3.922.0",
+    "pg": "^8.16.3"
+  }
+}

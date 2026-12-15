@@ -11,6 +11,9 @@ jobs:
     runs-on: [self-hosted, Linux, X64, molitva-production]
     timeout-minutes: 5
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
       - name: Create deployment-owned directories
         shell: bash
         run: |
@@ -20,6 +23,14 @@ jobs:
             /opt/molitva/releases/services \
             /opt/molitva/repositories \
             /opt/molitva/state
+          exec 9>/opt/molitva/state/deploy.lock
+          flock -w 180 9
+          node --check release-state.mjs
+          bash -n service-inventory.sh
+          for file in release-state.mjs service-inventory.sh; do
+            install -m 640 "$file" "/opt/molitva/state/$file.incoming"
+            mv -f "/opt/molitva/state/$file.incoming" "/opt/molitva/state/$file"
+          done
           stat -c '%n mode=%a owner=%U:%G' \
             /opt/molitva/releases \
             /opt/molitva/releases/services \

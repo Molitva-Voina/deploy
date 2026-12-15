@@ -61,7 +61,10 @@ fi
 cleanup() {
   local status=$?
   rm -f "$archive" "$checksum" "$staging_dir/server-release-$release_id.sh"
-  if (( status != 0 )) && [[ -d "$release_dir" ]]; then
+  if (( status != 0 )) && [[ "${created_release:-}" == yes ]]; then
+    if [[ -f "$RELEASE_INVENTORY/before.json" ]]; then
+      node "$release_dir/deploy/release-state.mjs" "$RELEASE_INVENTORY" failed all "$inventory_mode" || echo "Cannot finish inventory" >&2
+    fi
     printf 'failed (exit %s)\n' "$status" > "$release_dir/DEPLOYMENT_STATUS"
   fi
   return "$status"
@@ -88,9 +91,13 @@ if [[ -e "$release_dir" ]]; then
 fi
 
 mkdir "$release_dir"
+created_release=yes
+export RELEASE_INVENTORY="$state_dir/release-$release_id"
+inventory_mode=all
+if [[ "$mode" == "core" ]]; then inventory_mode=--core; fi
 tar --no-same-owner --no-same-permissions -xzf "$archive" -C "$release_dir"
 
-for required in deploy/deploy.sh deploy/preflight.mjs deploy/smoke-test.mjs deploy/release-manifest.txt; do
+for required in deploy/deploy.sh deploy/preflight.mjs deploy/smoke-test.mjs deploy/release-state.mjs deploy/release-manifest.txt; do
   [[ -f "$release_dir/$required" ]] || {
     echo "Extracted release is missing $required" >&2
     exit 1
@@ -121,6 +128,7 @@ echo "Deploying release $release_id in $mode mode"
 bash "$release_dir/deploy/deploy.sh" "${deploy_args[@]}"
 node "$release_dir/deploy/smoke-test.mjs" "${smoke_args[@]}"
 
+node "$release_dir/deploy/release-state.mjs" "$RELEASE_INVENTORY" verified all "$inventory_mode"
 previous_target=""
 if [[ -L "$deploy_root/current" ]]; then
   previous_target="$(readlink -f "$deploy_root/current")"

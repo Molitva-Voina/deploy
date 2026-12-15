@@ -1,0 +1,54 @@
+name: Build release candidate
+
+on:
+  push:
+    branches: ['build/**']
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      images: ${{ steps.sources.outputs.images }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: deploy
+          persist-credentials: false
+      - name: Assemble pinned public sources and verify the bundle
+        id: sources
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 deploy/build-sources.py
+          cp -R deploy/parity parity
+          bash deploy/verify-bundle.sh "$PWD" false
+          python3 -B event-bus/scripts/validate.py
+          cmp content/tests/catalog-example.json site/tests/catalog-example.json
+  build:
+    needs: verify
+    name: Build ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.verify.outputs.images) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: Molitva-Voina/${{ matrix.repo }}
+          ref: ${{ matrix.sha }}
+          persist-credentials: false
+      - name: Build locally on the runner
+        env:
+          COMPONENT: ${{ matrix.name }}
+          COMMIT: ${{ matrix.sha }}
+          CONTEXT: ${{ matrix.context }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$COMMIT"
+          docker build --tag "molitva/$COMPONENT:$COMMIT" "$CONTEXT"

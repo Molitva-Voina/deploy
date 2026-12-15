@@ -138,7 +138,9 @@ Install an unpacked Vosk model on the server (outside Git) and point `MODEL_PATH
 
 ## First deployment order
 
-Run the workflows manually in this order on a new server:
+Run `prepare-production-host.yml` before the first individual deployment and after updating the inventory tools. This installs `service-inventory.sh` and `release-state.mjs` under `/opt/molitva/state` while holding the deployment lock. The host needs Node.js 22.14 or newer. For a custom deployment root install the same files in its `state` directory.
+
+Run the service workflows manually in the following order.
 
 1. Event Bus
 2. Identity
@@ -152,7 +154,22 @@ Run the workflows manually in this order on a new server:
 
 After initial deployment, repositories may deploy independently. The server-wide lock serializes overlapping runs. Deploy Nginx after endpoint or domain changes because its workflow checks both public domains.
 
+## Local release verification
+
+From the workspace parent of the repositories, use a fresh destination for each check.
+
+```bash
+bash deploy/snapshot-local.sh deploy/state/local-check
+cd deploy/state/local-check
+sha256sum -c SHA256SUMS
+bash bundle/deploy/verify-bundle.sh bundle true
+```
+
+The snapshot combines tracked and non-ignored working files for all eleven repositories and the selected parity sources using an isolated Git object store and index. The manifest lists the starting HEADs and Git tree IDs before adding the manifest itself. The archive name is the final Git tree ID. Keep the archive and checksums private. Inspect new files before sharing any snapshot. Each verification should start from a fresh extraction. The full check requires Docker Compose, Node.js 22.14, pnpm or Corepack, Firefox, Python with venv and package access. It only uses disposable dependencies and a local alert receiver.
+
 ## Manual full-system utilities
+
+[Recovery after a failed deployment](RECOVERY.md) covers the release inventory, schema compatibility and verified image restoration.
 
 The scripts in this repository remain useful for bootstrap and diagnostics when all service directories are available in one local bundle:
 

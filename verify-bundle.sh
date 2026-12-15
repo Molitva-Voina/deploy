@@ -11,6 +11,27 @@ fi
 
 required_files=(
   deploy/deploy.sh
+  deploy/release-state.mjs
+  deploy/release-state.test.mjs
+  deploy/service-inventory.sh
+  deploy/rehearse-release.mjs
+  deploy/verify-schedules.mjs
+  monitoring/scripts/test-delivery.py
+  deploy/RECOVERY.md
+  monitoring/prometheus/alerts.test.yml
+  deploy/verify-integrations.sh
+  deploy/verify-community-events.sh
+  event-bus/scripts/validate.py
+  nginx/scripts/rebind-legacy-fpm-sockets.sh
+  nginx/ops/molitva-legacy-fpm-rebind.service
+  nginx/ops/molitva-legacy-fpm-rebind.path
+  monitoring/alertmanager/alertmanager.production.yml
+  content/scripts/check-legal-source.sql
+  content/scripts/check-legal-migration.sh
+  content/src/api/models/migrations/0016_current_legal_identity/migration.sql
+  community/src/api/models/migrations/20261215000000_idempotency_request_hash/migration.sql
+  community/src/api/models/migrations/20261215010000_schedule_changes/migration.sql
+  prayer/src/api/models/migrations/20261215000000_realtime_position/migration.sql
   deploy/preflight.mjs
   deploy/smoke-test.mjs
   deploy/server-release.sh
@@ -63,6 +84,10 @@ done < <(
 )
 
 node --check "$bundle_dir/deploy/preflight.mjs"
+node --check "$bundle_dir/deploy/release-state.mjs"
+node --check "$bundle_dir/deploy/rehearse-release.mjs"
+node --check "$bundle_dir/deploy/verify-schedules.mjs"
+sh -n "$bundle_dir/nginx/scripts/rebind-legacy-fpm-sockets.sh"
 node --check "$bundle_dir/deploy/smoke-test.mjs"
 docker compose version
 
@@ -84,18 +109,20 @@ compose_config monitoring -f "$bundle_dir/monitoring/docker-compose.yml" -f "$bu
 compose_config nginx -f "$bundle_dir/nginx/docker-compose.yml" -f "$bundle_dir/nginx/docker-compose.production.yml"
 
 if [[ "$run_tests" == "true" ]]; then
-  corepack enable
-  corepack prepare pnpm@10.15.1 --activate
+  if ! command -v pnpm >/dev/null; then
+    corepack enable pnpm
+  fi
   for service in identity content community prayer notifications; do
     echo "Verifying $service"
     (
       cd "$bundle_dir/$service"
       pnpm install --frozen-lockfile
+      DATABASE_URL="postgresql://test:test@localhost/test?schema=$service" pnpm exec prisma generate
       pnpm lint
       pnpm test
     )
   done
-  python3 -m compileall -q "$bundle_dir/pray_rep/worker"
+  bash "$bundle_dir/deploy/verify-integrations.sh" "$bundle_dir"
 fi
 
 echo "Release bundle verification passed."

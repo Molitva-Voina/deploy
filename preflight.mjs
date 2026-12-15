@@ -87,6 +87,9 @@ const required = [
   "NOTIFICATIONS_SERVICE_PUBLIC_KEY",
 ];
 
+for (const name of ["COMMUNITY_INVITATION_ENCRYPTION_KEY", "PRAYER_INVITATION_ENCRYPTION_KEY"]) {
+  if ((env[name] ?? "").length < 32) errors.push(name + " must contain at least 32 characters");
+}
 for (const name of required) {
   if (!env[name]) errors.push(`${name} is required`);
 }
@@ -298,6 +301,7 @@ if (env.MODEL_PATH_HOST) {
 }
 
 const monitoringFiles = new Set([
+  "MOLITVA_ALERT_WEBHOOK_FILE",
   "MOLITVA_METRICS_TOKEN_FILE",
   "RABBITMQ_METRICS_PASSWORD_FILE",
   "IDENTITY_MINIO_METRICS_TOKEN_FILE",
@@ -305,6 +309,7 @@ const monitoringFiles = new Set([
   "COMMUNITY_MINIO_METRICS_TOKEN_FILE",
   "PRAYER_MINIO_METRICS_TOKEN_FILE",
 ]);
+if (!skipMonitoring && !env.MOLITVA_ALERT_WEBHOOK_FILE) errors.push("Missing MOLITVA_ALERT_WEBHOOK_FILE");
 const secretFiles = Object.entries(env).filter(
   ([name]) =>
     /_FILE$/.test(name) &&
